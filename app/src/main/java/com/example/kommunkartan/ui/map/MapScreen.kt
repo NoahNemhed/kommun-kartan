@@ -328,6 +328,11 @@ private fun SkaneRegion() {
                 close()
             }
             drawPath(path = path, color = Accent)
+            drawPath(
+                path = path,
+                color = Color.White.copy(alpha = 0.10f),
+                style = Stroke(width = 1.dp.toPx())
+            )
         }
         uniqueBoundarySegments(polygons).forEach { segment ->
             drawLine(
