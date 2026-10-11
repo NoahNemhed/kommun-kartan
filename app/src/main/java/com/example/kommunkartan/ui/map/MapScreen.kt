@@ -200,11 +200,23 @@ private fun SearchIcon() {
 private fun Statistics() {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.Small)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Small)) {
-            StatCard("Snitt", "–", "/100", Modifier.weight(1f))
-            StatCard("Högst", "–", "", Modifier.weight(1f), Good)
+            StatCard("Snitt", averageMunicipalityScore.toString(), "/100", Modifier.weight(1f))
+            StatCard(
+                "Högst",
+                highestMunicipalityIndex.score.toString(),
+                highestMunicipalityIndex.name,
+                Modifier.weight(1f),
+                Good
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Small)) {
-            StatCard("Lägst", "–", "", Modifier.weight(1f), Bad)
+            StatCard(
+                "Lägst",
+                lowestMunicipalityIndex.score.toString(),
+                lowestMunicipalityIndex.name,
+                Modifier.weight(1f),
+                Bad
+            )
             StatCard("Kommuner", "33", "", Modifier.weight(1f))
         }
     }
@@ -260,6 +272,7 @@ private fun MapCard(
     selectedMunicipalityName: String?,
     onMunicipalitySelected: (String, String) -> Unit
 ) {
+    val selectedIndex = selectedMunicipalityName?.let(::municipalityIndexFor)
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -298,7 +311,9 @@ private fun MapCard(
                 )
             }
             Text(
-                text = selectedMunicipalityName?.let { "Vald kommun: $it" }
+                text = selectedMunicipalityName?.let {
+                    "Vald kommun: $it · ${selectedIndex?.score}/100 · ${selectedIndex?.score?.let(::indexLevelFor)?.label}"
+                }
                     ?: "Tryck på en kommun för att välja den.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -353,7 +368,7 @@ private fun SkaneRegion(
                 }
                 close()
             }
-            drawPath(path = path, color = Accent)
+            drawPath(path = path, color = indexColorFor(municipalityIndexFor(municipality.name).score))
             if (municipality.code == selectedMunicipalityCode) {
                 drawPath(
                     path = path,
@@ -362,6 +377,9 @@ private fun SkaneRegion(
                 )
             }
         }
+
+        // A municipal border is shared by two polygons. Draw every geographical
+        // segment only once, so inner borders have the same weight as outer ones.
         uniqueBoundarySegments(polygons).forEach { segment ->
             drawLine(
                 color = Color.White.copy(alpha = 0.10f),
@@ -375,15 +393,40 @@ private fun SkaneRegion(
 
 private data class GeoPoint(val longitude: Double, val latitude: Double)
 
+private data class BoundarySegment(val start: GeoPoint, val end: GeoPoint)
+
+private data class BoundaryKey(val first: String, val second: String)
+
 private data class MunicipalityPolygon(
     val code: String,
     val name: String,
     val points: List<GeoPoint>
 )
 
-private data class BoundarySegment(val start: GeoPoint, val end: GeoPoint)
+private fun uniqueBoundarySegments(polygons: List<MunicipalityPolygon>): List<BoundarySegment> {
+    val segments = linkedMapOf<BoundaryKey, BoundarySegment>()
 
-private data class BoundaryKey(val first: String, val second: String)
+    polygons.forEach { municipality ->
+        val ring = municipality.points.let { points ->
+            if (points.size > 1 && points.first() == points.last()) points.dropLast(1) else points
+        }
+
+        ring.indices.forEach { index ->
+            val start = ring[index]
+            val end = ring[(index + 1) % ring.size]
+            val startKey = "${start.longitude}:${start.latitude}"
+            val endKey = "${end.longitude}:${end.latitude}"
+            val key = if (startKey < endKey) {
+                BoundaryKey(startKey, endKey)
+            } else {
+                BoundaryKey(endKey, startKey)
+            }
+            segments.putIfAbsent(key, BoundarySegment(start, end))
+        }
+    }
+
+    return segments.values.toList()
+}
 
 private data class RegionProjection(
     val longitudeScale: Double,
@@ -441,27 +484,6 @@ private fun MutableList<MunicipalityPolygon>.addOuterRing(
             }
         )
     )
-}
-
-/** Shared municipal edges are stored by two polygons; render each one once. */
-private fun uniqueBoundarySegments(polygons: List<MunicipalityPolygon>): List<BoundarySegment> {
-    val segments = linkedMapOf<BoundaryKey, BoundarySegment>()
-    polygons.forEach { municipality ->
-        val ring = if (municipality.points.size > 1 && municipality.points.first() == municipality.points.last()) {
-            municipality.points.dropLast(1)
-        } else {
-            municipality.points
-        }
-        ring.indices.forEach { index ->
-            val start = ring[index]
-            val end = ring[(index + 1) % ring.size]
-            val startKey = "${start.longitude}:${start.latitude}"
-            val endKey = "${end.longitude}:${end.latitude}"
-            val key = if (startKey <= endKey) BoundaryKey(startKey, endKey) else BoundaryKey(endKey, startKey)
-            segments.putIfAbsent(key, BoundarySegment(start, end))
-        }
-    }
-    return segments.values.toList()
 }
 
 private fun createRegionProjection(
@@ -532,12 +554,19 @@ private fun MapLegend() {
                 .background(Brush.horizontalGradient(listOf(Bad, Warning, Good)))
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            listOf("0–24", "25–49", "50–74", "75–100").forEach { range ->
-                Text(
-                    text = range,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            indexLevels.forEach { level ->
+                Column {
+                    Text(
+                        text = "${level.min}–${level.max}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = level.label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
