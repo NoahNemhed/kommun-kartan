@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,15 +43,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import com.example.kommunkartan.ui.theme.Accent
 import com.example.kommunkartan.ui.theme.Bad
 import com.example.kommunkartan.ui.theme.ComponentSize
 import com.example.kommunkartan.ui.theme.CornerRadius
 import com.example.kommunkartan.ui.theme.Good
+import com.example.kommunkartan.ui.theme.Ink
 import com.example.kommunkartan.ui.theme.Spacing
 import com.example.kommunkartan.ui.theme.Warning
 import org.json.JSONArray
@@ -66,6 +71,8 @@ import kotlin.math.cos
 fun MapScreen() {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedMunicipalityCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedMunicipalityName by rememberSaveable { mutableStateOf<String?>(null) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -99,7 +106,16 @@ fun MapScreen() {
                 )
             }
             item { Statistics() }
-            item { MapCard() }
+            item {
+                MapCard(
+                    selectedMunicipalityCode = selectedMunicipalityCode,
+                    selectedMunicipalityName = selectedMunicipalityName,
+                    onMunicipalitySelected = { code, name ->
+                        selectedMunicipalityCode = code
+                        selectedMunicipalityName = name
+                    }
+                )
+            }
             item { Spacer(Modifier.height(Spacing.XLarge)) }
         }
     }
@@ -239,7 +255,11 @@ private fun StatCard(
 }
 
 @Composable
-private fun MapCard() {
+private fun MapCard(
+    selectedMunicipalityCode: String?,
+    selectedMunicipalityName: String?,
+    onMunicipalitySelected: (String, String) -> Unit
+) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -272,73 +292,81 @@ private fun MapCard() {
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                SkaneRegion()
+                SkaneRegion(
+                    selectedMunicipalityCode = selectedMunicipalityCode,
+                    onMunicipalitySelected = onMunicipalitySelected
+                )
             }
+            Text(
+                text = selectedMunicipalityName?.let { "Vald kommun: $it" }
+                    ?: "Tryck på en kommun för att välja den.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             MapLegend()
         }
     }
 }
 
-/** AP-14: renders Skåne and its municipality boundaries from the bundled GeoJSON. */
+/** AP-15: renders Skåne and reports which municipality the user taps. */
 @Composable
-private fun SkaneRegion() {
+private fun SkaneRegion(
+    selectedMunicipalityCode: String?,
+    onMunicipalitySelected: (String, String) -> Unit
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val polygons = remember(context) { loadSkanePolygons(context) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
     Canvas(
         modifier = Modifier
             .fillMaxSize()
             .padding(Spacing.Large)
+            .onSizeChanged { canvasSize = it }
+            .pointerInput(polygons, canvasSize) {
+                detectTapGestures { tapPosition ->
+                    val projection = createRegionProjection(
+                        polygons = polygons,
+                        width = canvasSize.width.toFloat(),
+                        height = canvasSize.height.toFloat()
+                    ) ?: return@detectTapGestures
+                    val tappedMunicipality = polygons.asReversed().firstOrNull { municipality ->
+                        containsPoint(
+                            point = tapPosition,
+                            polygon = municipality.points,
+                            projection = projection
+                        )
+                    }
+                    tappedMunicipality?.let {
+                        onMunicipalitySelected(it.code, it.name)
+                    }
+                }
+            }
     ) {
-        if (polygons.isEmpty()) return@Canvas
+        val projection = createRegionProjection(polygons, size.width, size.height) ?: return@Canvas
 
-        val allPoints = polygons.flatten()
-        val averageLatitude = allPoints.map { it.latitude }.average()
-        val longitudeScale = cos(averageLatitude * PI / 180.0)
-        val projectedPoints = allPoints.map { point ->
-            ProjectedPoint(
-                x = point.longitude * longitudeScale,
-                y = -point.latitude
-            )
-        }
-        val minX = projectedPoints.minOf { it.x }
-        val maxX = projectedPoints.maxOf { it.x }
-        val minY = projectedPoints.minOf { it.y }
-        val maxY = projectedPoints.maxOf { it.y }
-        val horizontalPadding = 4.dp.toPx()
-        val verticalPadding = 4.dp.toPx()
-        val scale = minOf(
-            (size.width - horizontalPadding * 2) / (maxX - minX).toFloat(),
-            (size.height - verticalPadding * 2) / (maxY - minY).toFloat()
-        )
-        val offsetX = (size.width - (maxX - minX).toFloat() * scale) / 2 - minX.toFloat() * scale
-        val offsetY = (size.height - (maxY - minY).toFloat() * scale) / 2 - minY.toFloat() * scale
-
-        fun GeoPoint.toCanvasPoint(): Offset = Offset(
-            x = (longitude * longitudeScale).toFloat() * scale + offsetX,
-            y = (-latitude).toFloat() * scale + offsetY
-        )
-
-        polygons.forEach { polygon ->
+        polygons.forEach { municipality ->
             val path = Path().apply {
-                polygon.forEachIndexed { index, point ->
-                    val canvasPoint = point.toCanvasPoint()
+                municipality.points.forEachIndexed { index, point ->
+                    val canvasPoint = projection.toCanvasPoint(point)
                     if (index == 0) moveTo(canvasPoint.x, canvasPoint.y) else lineTo(canvasPoint.x, canvasPoint.y)
                 }
                 close()
             }
             drawPath(path = path, color = Accent)
-            drawPath(
-                path = path,
-                color = Color.White.copy(alpha = 0.10f),
-                style = Stroke(width = 1.dp.toPx())
-            )
+            if (municipality.code == selectedMunicipalityCode) {
+                drawPath(
+                    path = path,
+                    color = Ink.copy(alpha = 0.6f),
+                    style = Stroke(width = 2.5.dp.toPx())
+                )
+            }
         }
         uniqueBoundarySegments(polygons).forEach { segment ->
             drawLine(
                 color = Color.White.copy(alpha = 0.10f),
-                start = segment.start.toCanvasPoint(),
-                end = segment.end.toCanvasPoint(),
+                start = projection.toCanvasPoint(segment.start),
+                end = projection.toCanvasPoint(segment.end),
                 strokeWidth = 1.dp.toPx()
             )
         }
@@ -347,24 +375,48 @@ private fun SkaneRegion() {
 
 private data class GeoPoint(val longitude: Double, val latitude: Double)
 
-private data class ProjectedPoint(val x: Double, val y: Double)
+private data class MunicipalityPolygon(
+    val code: String,
+    val name: String,
+    val points: List<GeoPoint>
+)
 
 private data class BoundarySegment(val start: GeoPoint, val end: GeoPoint)
 
 private data class BoundaryKey(val first: String, val second: String)
 
-private fun loadSkanePolygons(context: Context): List<List<GeoPoint>> = runCatching {
+private data class RegionProjection(
+    val longitudeScale: Double,
+    val scale: Float,
+    val offsetX: Float,
+    val offsetY: Float
+) {
+    fun toCanvasPoint(point: GeoPoint): Offset = Offset(
+        x = (point.longitude * longitudeScale).toFloat() * scale + offsetX,
+        y = (-point.latitude).toFloat() * scale + offsetY
+    )
+}
+
+private fun loadSkanePolygons(context: Context): List<MunicipalityPolygon> = runCatching {
     val json = context.assets.open("skane.geojson").bufferedReader().use { it.readText() }
     val features = JSONObject(json).getJSONArray("features")
     buildList {
         for (featureIndex in 0 until features.length()) {
-            val geometry = features.getJSONObject(featureIndex).getJSONObject("geometry")
+            val feature = features.getJSONObject(featureIndex)
+            val geometry = feature.getJSONObject("geometry")
+            val properties = feature.getJSONObject("properties")
+            val municipalityCode = properties.getString("kommunkod")
+            val municipalityName = properties.getString("kommunnamn")
             val coordinates = geometry.getJSONArray("coordinates")
             when (geometry.getString("type")) {
-                "Polygon" -> addOuterRing(coordinates)
+                "Polygon" -> addOuterRing(coordinates, municipalityCode, municipalityName)
                 "MultiPolygon" -> {
                     for (polygonIndex in 0 until coordinates.length()) {
-                        addOuterRing(coordinates.getJSONArray(polygonIndex))
+                        addOuterRing(
+                            coordinates.getJSONArray(polygonIndex),
+                            municipalityCode,
+                            municipalityName
+                        )
                     }
                 }
             }
@@ -372,36 +424,101 @@ private fun loadSkanePolygons(context: Context): List<List<GeoPoint>> = runCatch
     }
 }.getOrDefault(emptyList())
 
-private fun MutableList<List<GeoPoint>>.addOuterRing(polygonCoordinates: JSONArray) {
+private fun MutableList<MunicipalityPolygon>.addOuterRing(
+    polygonCoordinates: JSONArray,
+    municipalityCode: String,
+    municipalityName: String
+) {
     if (polygonCoordinates.length() == 0) return
     val ring = polygonCoordinates.getJSONArray(0)
     add(
-        List(ring.length()) { pointIndex ->
-            val point = ring.getJSONArray(pointIndex)
-            GeoPoint(longitude = point.getDouble(0), latitude = point.getDouble(1))
-        }
+        MunicipalityPolygon(
+            code = municipalityCode,
+            name = municipalityName,
+            points = List(ring.length()) { pointIndex ->
+                val point = ring.getJSONArray(pointIndex)
+                GeoPoint(longitude = point.getDouble(0), latitude = point.getDouble(1))
+            }
+        )
     )
 }
 
 /** Shared municipal edges are stored by two polygons; render each one once. */
-private fun uniqueBoundarySegments(polygons: List<List<GeoPoint>>): List<BoundarySegment> {
+private fun uniqueBoundarySegments(polygons: List<MunicipalityPolygon>): List<BoundarySegment> {
     val segments = linkedMapOf<BoundaryKey, BoundarySegment>()
-    polygons.forEach { polygon ->
-        val ring = if (polygon.size > 1 && polygon.first() == polygon.last()) polygon.dropLast(1) else polygon
+    polygons.forEach { municipality ->
+        val ring = if (municipality.points.size > 1 && municipality.points.first() == municipality.points.last()) {
+            municipality.points.dropLast(1)
+        } else {
+            municipality.points
+        }
         ring.indices.forEach { index ->
             val start = ring[index]
             val end = ring[(index + 1) % ring.size]
             val startKey = "${start.longitude}:${start.latitude}"
             val endKey = "${end.longitude}:${end.latitude}"
-            val key = if (startKey <= endKey) {
-                BoundaryKey(startKey, endKey)
-            } else {
-                BoundaryKey(endKey, startKey)
-            }
+            val key = if (startKey <= endKey) BoundaryKey(startKey, endKey) else BoundaryKey(endKey, startKey)
             segments.putIfAbsent(key, BoundarySegment(start, end))
         }
     }
     return segments.values.toList()
+}
+
+private fun createRegionProjection(
+    polygons: List<MunicipalityPolygon>,
+    width: Float,
+    height: Float
+): RegionProjection? {
+    if (polygons.isEmpty() || width <= 0f || height <= 0f) return null
+
+    val allPoints = polygons.flatMap { it.points }
+    val averageLatitude = allPoints.map { it.latitude }.average()
+    val longitudeScale = cos(averageLatitude * PI / 180.0)
+    val projectedPoints = allPoints.map { point ->
+        Offset(
+            x = (point.longitude * longitudeScale).toFloat(),
+            y = (-point.latitude).toFloat()
+        )
+    }
+    val minX = projectedPoints.minOf { it.x }
+    val maxX = projectedPoints.maxOf { it.x }
+    val minY = projectedPoints.minOf { it.y }
+    val maxY = projectedPoints.maxOf { it.y }
+    val horizontalPadding = 4.dp.value
+    val verticalPadding = 4.dp.value
+    val spanX = maxX - minX
+    val spanY = maxY - minY
+    if (spanX <= 0f || spanY <= 0f) return null
+
+    val scale = minOf(
+        (width - horizontalPadding * 2) / spanX,
+        (height - verticalPadding * 2) / spanY
+    )
+    return RegionProjection(
+        longitudeScale = longitudeScale,
+        scale = scale,
+        offsetX = (width - spanX * scale) / 2 - minX * scale,
+        offsetY = (height - spanY * scale) / 2 - minY * scale
+    )
+}
+
+private fun containsPoint(
+    point: Offset,
+    polygon: List<GeoPoint>,
+    projection: RegionProjection
+): Boolean {
+    var inside = false
+    var previousIndex = polygon.lastIndex
+    polygon.indices.forEach { currentIndex ->
+        val current = projection.toCanvasPoint(polygon[currentIndex])
+        val previous = projection.toCanvasPoint(polygon[previousIndex])
+        val intersects = (current.y > point.y) != (previous.y > point.y) &&
+            point.x < (previous.x - current.x) * (point.y - current.y) /
+            (previous.y - current.y) + current.x
+        if (intersects) inside = !inside
+        previousIndex = currentIndex
+    }
+    return inside
 }
 
 @Composable
