@@ -1,5 +1,6 @@
 package com.example.kommunkartan.ui.map
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,6 +29,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +53,10 @@ import com.example.kommunkartan.ui.theme.CornerRadius
 import com.example.kommunkartan.ui.theme.Good
 import com.example.kommunkartan.ui.theme.Spacing
 import com.example.kommunkartan.ui.theme.Warning
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.PI
+import kotlin.math.cos
 
 /**
  * AP-12's screen shell. Geographic data and municipality interaction are deliberately
@@ -265,27 +272,98 @@ private fun MapCard() {
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    modifier = Modifier.padding(Spacing.XXLarge),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(Spacing.Small)
-                ) {
-                    Text(
-                        text = "Skåne",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = Accent
-                    )
-                    Text(
-                        text = "Kartan med kommungränser läggs till i nästa steg.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                SkaneRegion()
             }
             MapLegend()
         }
     }
+}
+
+/** AP-13: renders Skåne from the app's bundled GeoJSON without municipality borders. */
+@Composable
+private fun SkaneRegion() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val polygons = remember(context) { loadSkanePolygons(context) }
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(Spacing.Large)
+    ) {
+        if (polygons.isEmpty()) return@Canvas
+
+        val allPoints = polygons.flatten()
+        val averageLatitude = allPoints.map { it.latitude }.average()
+        val longitudeScale = cos(averageLatitude * PI / 180.0)
+        val projectedPoints = allPoints.map { point ->
+            ProjectedPoint(
+                x = point.longitude * longitudeScale,
+                y = -point.latitude
+            )
+        }
+        val minX = projectedPoints.minOf { it.x }
+        val maxX = projectedPoints.maxOf { it.x }
+        val minY = projectedPoints.minOf { it.y }
+        val maxY = projectedPoints.maxOf { it.y }
+        val horizontalPadding = 4.dp.toPx()
+        val verticalPadding = 4.dp.toPx()
+        val scale = minOf(
+            (size.width - horizontalPadding * 2) / (maxX - minX).toFloat(),
+            (size.height - verticalPadding * 2) / (maxY - minY).toFloat()
+        )
+        val offsetX = (size.width - (maxX - minX).toFloat() * scale) / 2 - minX.toFloat() * scale
+        val offsetY = (size.height - (maxY - minY).toFloat() * scale) / 2 - minY.toFloat() * scale
+
+        polygons.forEach { polygon ->
+            val path = Path().apply {
+                polygon.forEachIndexed { index, point ->
+                    val x = point.longitude * longitudeScale
+                    val y = -point.latitude
+                    val canvasPoint = Offset(
+                        x = x.toFloat() * scale + offsetX,
+                        y = y.toFloat() * scale + offsetY
+                    )
+                    if (index == 0) moveTo(canvasPoint.x, canvasPoint.y) else lineTo(canvasPoint.x, canvasPoint.y)
+                }
+                close()
+            }
+            drawPath(path = path, color = Accent)
+        }
+    }
+}
+
+private data class GeoPoint(val longitude: Double, val latitude: Double)
+
+private data class ProjectedPoint(val x: Double, val y: Double)
+
+private fun loadSkanePolygons(context: Context): List<List<GeoPoint>> = runCatching {
+    val json = context.assets.open("skane.geojson").bufferedReader().use { it.readText() }
+    val features = JSONObject(json).getJSONArray("features")
+    buildList {
+        for (featureIndex in 0 until features.length()) {
+            val geometry = features.getJSONObject(featureIndex).getJSONObject("geometry")
+            val coordinates = geometry.getJSONArray("coordinates")
+            when (geometry.getString("type")) {
+                "Polygon" -> addOuterRing(coordinates)
+                "MultiPolygon" -> {
+                    for (polygonIndex in 0 until coordinates.length()) {
+                        addOuterRing(coordinates.getJSONArray(polygonIndex))
+                    }
+                }
+            }
+        }
+    }
+}.getOrDefault(emptyList())
+
+private fun MutableList<List<GeoPoint>>.addOuterRing(polygonCoordinates: JSONArray) {
+    if (polygonCoordinates.length() == 0) return
+    val ring = polygonCoordinates.getJSONArray(0)
+    add(
+        List(ring.length()) { pointIndex ->
+            val point = ring.getJSONArray(pointIndex)
+            GeoPoint(longitude = point.getDouble(0), latitude = point.getDouble(1))
+        }
+    )
 }
 
 @Composable
