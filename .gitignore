@@ -13,3 +13,6 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Read-only web design reference; it has its own Git history.
+/reference-mockup/
