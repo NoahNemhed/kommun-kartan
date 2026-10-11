@@ -279,7 +279,7 @@ private fun MapCard() {
     }
 }
 
-/** AP-13: renders Skåne from the app's bundled GeoJSON without municipality borders. */
+/** AP-14: renders Skåne and its municipality boundaries from the bundled GeoJSON. */
 @Composable
 private fun SkaneRegion() {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -314,20 +314,28 @@ private fun SkaneRegion() {
         val offsetX = (size.width - (maxX - minX).toFloat() * scale) / 2 - minX.toFloat() * scale
         val offsetY = (size.height - (maxY - minY).toFloat() * scale) / 2 - minY.toFloat() * scale
 
+        fun GeoPoint.toCanvasPoint(): Offset = Offset(
+            x = (longitude * longitudeScale).toFloat() * scale + offsetX,
+            y = (-latitude).toFloat() * scale + offsetY
+        )
+
         polygons.forEach { polygon ->
             val path = Path().apply {
                 polygon.forEachIndexed { index, point ->
-                    val x = point.longitude * longitudeScale
-                    val y = -point.latitude
-                    val canvasPoint = Offset(
-                        x = x.toFloat() * scale + offsetX,
-                        y = y.toFloat() * scale + offsetY
-                    )
+                    val canvasPoint = point.toCanvasPoint()
                     if (index == 0) moveTo(canvasPoint.x, canvasPoint.y) else lineTo(canvasPoint.x, canvasPoint.y)
                 }
                 close()
             }
             drawPath(path = path, color = Accent)
+        }
+        uniqueBoundarySegments(polygons).forEach { segment ->
+            drawLine(
+                color = Color.White.copy(alpha = 0.10f),
+                start = segment.start.toCanvasPoint(),
+                end = segment.end.toCanvasPoint(),
+                strokeWidth = 1.dp.toPx()
+            )
         }
     }
 }
@@ -335,6 +343,10 @@ private fun SkaneRegion() {
 private data class GeoPoint(val longitude: Double, val latitude: Double)
 
 private data class ProjectedPoint(val x: Double, val y: Double)
+
+private data class BoundarySegment(val start: GeoPoint, val end: GeoPoint)
+
+private data class BoundaryKey(val first: String, val second: String)
 
 private fun loadSkanePolygons(context: Context): List<List<GeoPoint>> = runCatching {
     val json = context.assets.open("skane.geojson").bufferedReader().use { it.readText() }
@@ -364,6 +376,27 @@ private fun MutableList<List<GeoPoint>>.addOuterRing(polygonCoordinates: JSONArr
             GeoPoint(longitude = point.getDouble(0), latitude = point.getDouble(1))
         }
     )
+}
+
+/** Shared municipal edges are stored by two polygons; render each one once. */
+private fun uniqueBoundarySegments(polygons: List<List<GeoPoint>>): List<BoundarySegment> {
+    val segments = linkedMapOf<BoundaryKey, BoundarySegment>()
+    polygons.forEach { polygon ->
+        val ring = if (polygon.size > 1 && polygon.first() == polygon.last()) polygon.dropLast(1) else polygon
+        ring.indices.forEach { index ->
+            val start = ring[index]
+            val end = ring[(index + 1) % ring.size]
+            val startKey = "${start.longitude}:${start.latitude}"
+            val endKey = "${end.longitude}:${end.latitude}"
+            val key = if (startKey <= endKey) {
+                BoundaryKey(startKey, endKey)
+            } else {
+                BoundaryKey(endKey, startKey)
+            }
+            segments.putIfAbsent(key, BoundarySegment(start, end))
+        }
+    }
+    return segments.values.toList()
 }
 
 @Composable
