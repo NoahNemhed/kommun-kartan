@@ -31,9 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +48,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.kommunkartan.domain.model.MaturityLevel
 import com.example.kommunkartan.ui.theme.Accent
 import com.example.kommunkartan.ui.theme.Bad
 import com.example.kommunkartan.ui.theme.ComponentSize
@@ -68,18 +68,15 @@ import kotlin.math.cos
  * kept out of this screen until AP-13 through AP-16.
  */
 @Composable
-fun MapScreen() {
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var selectedMunicipalityCode by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedMunicipalityName by rememberSaveable { mutableStateOf<String?>(null) }
+fun MapScreen(viewModel: MapViewModel = viewModel()) {
+    val uiState = viewModel.uiState
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             BottomNavigation(
-                selectedTab = selectedTab,
-                onTabSelected = { selectedTab = it }
+                selectedTab = uiState.selectedTab,
+                onTabSelected = viewModel::selectTab
             )
         }
     ) { innerPadding ->
@@ -94,8 +91,8 @@ fun MapScreen() {
             item { AppHeader() }
             item {
                 SearchField(
-                    query = searchQuery,
-                    onQueryChanged = { searchQuery = it }
+                    query = uiState.searchQuery,
+                    onQueryChanged = viewModel::updateSearchQuery
                 )
             }
             item {
@@ -105,15 +102,11 @@ fun MapScreen() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            item { Statistics() }
+            item { Statistics(uiState) }
             item {
                 MapCard(
-                    selectedMunicipalityCode = selectedMunicipalityCode,
-                    selectedMunicipalityName = selectedMunicipalityName,
-                    onMunicipalitySelected = { code, name ->
-                        selectedMunicipalityCode = code
-                        selectedMunicipalityName = name
-                    }
+                    uiState = uiState,
+                    onMunicipalitySelected = viewModel::selectMunicipality
                 )
             }
             item { Spacer(Modifier.height(Spacing.XLarge)) }
@@ -197,14 +190,14 @@ private fun SearchIcon() {
 }
 
 @Composable
-private fun Statistics() {
+private fun Statistics(uiState: MapUiState) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.Small)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Small)) {
-            StatCard("Snitt", averageMunicipalityScore.toString(), "/100", Modifier.weight(1f))
+            StatCard("Snitt", uiState.averageScore.toString(), "/100", Modifier.weight(1f))
             StatCard(
                 "Högst",
-                highestMunicipalityIndex.score.toString(),
-                highestMunicipalityIndex.name,
+                uiState.highestMunicipality?.index?.totalScore?.toString() ?: "–",
+                uiState.highestMunicipality?.name ?: "–",
                 Modifier.weight(1f),
                 Good
             )
@@ -212,12 +205,12 @@ private fun Statistics() {
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Small)) {
             StatCard(
                 "Lägst",
-                lowestMunicipalityIndex.score.toString(),
-                lowestMunicipalityIndex.name,
+                uiState.lowestMunicipality?.index?.totalScore?.toString() ?: "–",
+                uiState.lowestMunicipality?.name ?: "–",
                 Modifier.weight(1f),
                 Bad
             )
-            StatCard("Kommuner", "33", "", Modifier.weight(1f))
+            StatCard("Kommuner", uiState.municipalityIndexes.size.toString(), "", Modifier.weight(1f))
         }
     }
 }
@@ -268,11 +261,10 @@ private fun StatCard(
 
 @Composable
 private fun MapCard(
-    selectedMunicipalityCode: String?,
-    selectedMunicipalityName: String?,
+    uiState: MapUiState,
     onMunicipalitySelected: (String, String) -> Unit
 ) {
-    val selectedIndex = selectedMunicipalityName?.let(::municipalityIndexFor)
+    val selectedMunicipality = uiState.selectedMunicipality
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -306,13 +298,14 @@ private fun MapCard(
                 contentAlignment = Alignment.Center
             ) {
                 SkaneRegion(
-                    selectedMunicipalityCode = selectedMunicipalityCode,
+                    selectedMunicipalityCode = uiState.selectedMunicipalityCode,
+                    scoreForMunicipality = { name -> uiState.indexFor(name)?.totalScore ?: 0 },
                     onMunicipalitySelected = onMunicipalitySelected
                 )
             }
             Text(
-                text = selectedMunicipalityName?.let {
-                    "Vald kommun: $it · ${selectedIndex?.score}/100 · ${selectedIndex?.score?.let(::indexLevelFor)?.label}"
+                text = selectedMunicipality?.let {
+                    "Vald kommun: ${it.name} · ${it.index.totalScore}/100 · ${it.index.maturityLevel.label}"
                 }
                     ?: "Tryck på en kommun för att välja den.",
                 style = MaterialTheme.typography.bodySmall,
@@ -327,6 +320,7 @@ private fun MapCard(
 @Composable
 private fun SkaneRegion(
     selectedMunicipalityCode: String?,
+    scoreForMunicipality: (String) -> Int,
     onMunicipalitySelected: (String, String) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -368,7 +362,7 @@ private fun SkaneRegion(
                 }
                 close()
             }
-            drawPath(path = path, color = indexColorFor(municipalityIndexFor(municipality.name).score))
+            drawPath(path = path, color = indexColorFor(scoreForMunicipality(municipality.name)))
             if (municipality.code == selectedMunicipalityCode) {
                 drawPath(
                     path = path,
@@ -554,10 +548,10 @@ private fun MapLegend() {
                 .background(Brush.horizontalGradient(listOf(Bad, Warning, Good)))
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            indexLevels.forEach { level ->
+            MaturityLevel.entries.forEach { level ->
                 Column {
                     Text(
-                        text = "${level.min}–${level.max}",
+                        text = "${level.minimumScore}–${level.maximumScore}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
