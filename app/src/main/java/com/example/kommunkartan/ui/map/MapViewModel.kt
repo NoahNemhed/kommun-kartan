@@ -1,10 +1,11 @@
 package com.example.kommunkartan.ui.map
 
+import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.ViewModel
-import com.example.kommunkartan.data.MockMunicipalityIndexRepository
+import androidx.lifecycle.AndroidViewModel
+import com.example.kommunkartan.data.AssetMunicipalityScoreRepository
 import com.example.kommunkartan.data.MunicipalityIndexRepository
 import com.example.kommunkartan.domain.model.MunicipalityScore
 import kotlin.math.roundToInt
@@ -37,9 +38,10 @@ data class MapUiState(
 }
 
 /** Owns map-screen state; composables render state and forward user events here. */
-class MapViewModel(
-    private val municipalityIndexRepository: MunicipalityIndexRepository = MockMunicipalityIndexRepository()
-) : ViewModel() {
+class MapViewModel(application: Application) : AndroidViewModel(application) {
+    private val municipalityIndexRepository: MunicipalityIndexRepository =
+        AssetMunicipalityScoreRepository(application.assets)
+
     var uiState by mutableStateOf(
         MapUiState(municipalityScores = municipalityIndexRepository.getMunicipalityScores())
     )
