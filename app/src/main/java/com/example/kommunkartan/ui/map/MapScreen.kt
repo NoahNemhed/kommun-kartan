@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
@@ -327,8 +328,14 @@ private fun SkaneRegion(
     val context = androidx.compose.ui.platform.LocalContext.current
     val polygons = remember(context) { loadSkanePolygons(context) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    val municipalityBorderColor = MaterialTheme.colorScheme.surface
-    val selectedMunicipalityBorderColor = MaterialTheme.colorScheme.onSurface
+    val colors = MaterialTheme.colorScheme
+    val isDarkTheme = colors.background.luminance() < 0.5f
+    val municipalityBorderColor = if (isDarkTheme) {
+        colors.outline.copy(alpha = 0.75f)
+    } else {
+        colors.surface
+    }
+    val selectedMunicipalityBorderColor = colors.onSurfaceVariant.copy(alpha = 0.65f)
 
     Canvas(
         modifier = Modifier
