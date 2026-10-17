@@ -6,7 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import com.example.kommunkartan.data.MockMunicipalityIndexRepository
 import com.example.kommunkartan.data.MunicipalityIndexRepository
-import com.example.kommunkartan.data.MunicipalityReadiness
+import com.example.kommunkartan.domain.model.MunicipalityScore
 import kotlin.math.roundToInt
 
 /** State consumed by the map screen. It deliberately contains no Compose UI types. */
@@ -14,26 +14,26 @@ data class MapUiState(
     val searchQuery: String = "",
     val selectedTab: Int = 0,
     val selectedMunicipalityCode: String? = null,
-    val selectedMunicipalityName: String? = null,
-    val municipalityIndexes: List<MunicipalityReadiness> = emptyList()
+    val municipalityScores: List<MunicipalityScore> = emptyList()
 ) {
-    val selectedMunicipality: MunicipalityReadiness?
-        get() = municipalityIndexes.firstOrNull { it.name == selectedMunicipalityName }
+    val selectedMunicipality: MunicipalityScore?
+        get() = selectedMunicipalityCode?.let(::scoreFor)
 
     val averageScore: Int
-        get() = municipalityIndexes.takeIf { it.isNotEmpty() }
-            ?.map { it.index.totalScore }
+        get() = municipalityScores.takeIf { it.isNotEmpty() }
+            ?.map { it.readinessIndex.totalScore }
             ?.average()
             ?.roundToInt()
             ?: 0
 
-    val highestMunicipality: MunicipalityReadiness?
-        get() = municipalityIndexes.maxByOrNull { it.index.totalScore }
+    val highestMunicipality: MunicipalityScore?
+        get() = municipalityScores.maxByOrNull { it.readinessIndex.totalScore }
 
-    val lowestMunicipality: MunicipalityReadiness?
-        get() = municipalityIndexes.minByOrNull { it.index.totalScore }
+    val lowestMunicipality: MunicipalityScore?
+        get() = municipalityScores.minByOrNull { it.readinessIndex.totalScore }
 
-    fun indexFor(name: String) = municipalityIndexes.firstOrNull { it.name == name }?.index
+    fun scoreFor(code: String): MunicipalityScore? =
+        municipalityScores.firstOrNull { it.municipalityCode.value == code }
 }
 
 /** Owns map-screen state; composables render state and forward user events here. */
@@ -41,7 +41,7 @@ class MapViewModel(
     private val municipalityIndexRepository: MunicipalityIndexRepository = MockMunicipalityIndexRepository()
 ) : ViewModel() {
     var uiState by mutableStateOf(
-        MapUiState(municipalityIndexes = municipalityIndexRepository.getMunicipalityIndexes())
+        MapUiState(municipalityScores = municipalityIndexRepository.getMunicipalityScores())
     )
         private set
 
@@ -53,10 +53,7 @@ class MapViewModel(
         uiState = uiState.copy(selectedTab = tab)
     }
 
-    fun selectMunicipality(code: String, name: String) {
-        uiState = uiState.copy(
-            selectedMunicipalityCode = code,
-            selectedMunicipalityName = name
-        )
+    fun selectMunicipality(code: String) {
+        uiState = uiState.copy(selectedMunicipalityCode = code)
     }
 }

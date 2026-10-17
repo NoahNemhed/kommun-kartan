@@ -196,8 +196,8 @@ private fun Statistics(uiState: MapUiState) {
             StatCard("Snitt", uiState.averageScore.toString(), "/100", Modifier.weight(1f))
             StatCard(
                 "Högst",
-                uiState.highestMunicipality?.index?.totalScore?.toString() ?: "–",
-                uiState.highestMunicipality?.name ?: "–",
+                uiState.highestMunicipality?.readinessIndex?.totalScore?.toString() ?: "–",
+                uiState.highestMunicipality?.municipalityName ?: "–",
                 Modifier.weight(1f),
                 Good
             )
@@ -205,12 +205,12 @@ private fun Statistics(uiState: MapUiState) {
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Small)) {
             StatCard(
                 "Lägst",
-                uiState.lowestMunicipality?.index?.totalScore?.toString() ?: "–",
-                uiState.lowestMunicipality?.name ?: "–",
+                uiState.lowestMunicipality?.readinessIndex?.totalScore?.toString() ?: "–",
+                uiState.lowestMunicipality?.municipalityName ?: "–",
                 Modifier.weight(1f),
                 Bad
             )
-            StatCard("Kommuner", uiState.municipalityIndexes.size.toString(), "", Modifier.weight(1f))
+            StatCard("Kommuner", uiState.municipalityScores.size.toString(), "", Modifier.weight(1f))
         }
     }
 }
@@ -262,7 +262,7 @@ private fun StatCard(
 @Composable
 private fun MapCard(
     uiState: MapUiState,
-    onMunicipalitySelected: (String, String) -> Unit
+    onMunicipalitySelected: (String) -> Unit
 ) {
     val selectedMunicipality = uiState.selectedMunicipality
     Card(
@@ -299,13 +299,15 @@ private fun MapCard(
             ) {
                 SkaneRegion(
                     selectedMunicipalityCode = uiState.selectedMunicipalityCode,
-                    scoreForMunicipality = { name -> uiState.indexFor(name)?.totalScore ?: 0 },
+                    scoreForMunicipalityCode = { code ->
+                        uiState.scoreFor(code)?.readinessIndex?.totalScore ?: 0
+                    },
                     onMunicipalitySelected = onMunicipalitySelected
                 )
             }
             Text(
                 text = selectedMunicipality?.let {
-                    "Vald kommun: ${it.name} · ${it.index.totalScore}/100 · ${it.index.maturityLevel.label}"
+                    "Vald kommun: ${it.municipalityName} · ${it.readinessIndex.totalScore}/100 · ${it.readinessIndex.maturityLevel.label}"
                 }
                     ?: "Tryck på en kommun för att välja den.",
                 style = MaterialTheme.typography.bodySmall,
@@ -320,8 +322,8 @@ private fun MapCard(
 @Composable
 private fun SkaneRegion(
     selectedMunicipalityCode: String?,
-    scoreForMunicipality: (String) -> Int,
-    onMunicipalitySelected: (String, String) -> Unit
+    scoreForMunicipalityCode: (String) -> Int,
+    onMunicipalitySelected: (String) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val polygons = remember(context) { loadSkanePolygons(context) }
@@ -347,7 +349,7 @@ private fun SkaneRegion(
                         )
                     }
                     tappedMunicipality?.let {
-                        onMunicipalitySelected(it.code, it.name)
+                        onMunicipalitySelected(it.code)
                     }
                 }
             }
@@ -362,7 +364,7 @@ private fun SkaneRegion(
                 }
                 close()
             }
-            drawPath(path = path, color = indexColorFor(scoreForMunicipality(municipality.name)))
+            drawPath(path = path, color = indexColorFor(scoreForMunicipalityCode(municipality.code)))
             if (municipality.code == selectedMunicipalityCode) {
                 drawPath(
                     path = path,
