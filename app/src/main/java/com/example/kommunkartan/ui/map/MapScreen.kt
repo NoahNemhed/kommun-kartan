@@ -55,7 +55,6 @@ import com.example.kommunkartan.ui.theme.Bad
 import com.example.kommunkartan.ui.theme.ComponentSize
 import com.example.kommunkartan.ui.theme.CornerRadius
 import com.example.kommunkartan.ui.theme.Good
-import com.example.kommunkartan.ui.theme.Ink
 import com.example.kommunkartan.ui.theme.Spacing
 import com.example.kommunkartan.ui.theme.Warning
 import org.json.JSONArray
@@ -328,6 +327,8 @@ private fun SkaneRegion(
     val context = androidx.compose.ui.platform.LocalContext.current
     val polygons = remember(context) { loadSkanePolygons(context) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val municipalityBorderColor = MaterialTheme.colorScheme.surface
+    val selectedMunicipalityBorderColor = MaterialTheme.colorScheme.onSurface
 
     Canvas(
         modifier = Modifier
@@ -372,7 +373,7 @@ private fun SkaneRegion(
             )
             drawPath(
                 path = path,
-                color = Color.White,
+                color = municipalityBorderColor,
                 style = Stroke(width = 1.dp.toPx())
             )
             if (municipality.code == selectedMunicipalityCode) {
@@ -384,7 +385,11 @@ private fun SkaneRegion(
         // every normal outline so its dark border remains visible above neighbours.
         selectedMunicipality?.let { (path, fillColor) ->
             drawPath(path = path, color = fillColor)
-            drawPath(path = path, color = Ink, style = Stroke(width = 2.5.dp.toPx()))
+            drawPath(
+                path = path,
+                color = selectedMunicipalityBorderColor,
+                style = Stroke(width = 2.5.dp.toPx())
+            )
         }
     }
 }
