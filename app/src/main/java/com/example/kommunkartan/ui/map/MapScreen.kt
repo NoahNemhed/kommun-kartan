@@ -335,7 +335,7 @@ private fun SkaneRegion(
     } else {
         colors.surface
     }
-    val selectedMunicipalityBorderColor = colors.onSurfaceVariant.copy(alpha = 0.65f)
+    val selectedMunicipalityBorderColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     Canvas(
         modifier = Modifier
