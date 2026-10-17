@@ -355,6 +355,7 @@ private fun SkaneRegion(
             }
     ) {
         val projection = createRegionProjection(polygons, size.width, size.height) ?: return@Canvas
+        var selectedMunicipality: Pair<Path, Color>? = null
 
         polygons.forEach { municipality ->
             val path = Path().apply {
@@ -364,65 +365,37 @@ private fun SkaneRegion(
                 }
                 close()
             }
-            drawPath(path = path, color = indexColorFor(scoreForMunicipalityCode(municipality.code)))
+            val fillColor = indexColorFor(scoreForMunicipalityCode(municipality.code))
+            drawPath(
+                path = path,
+                color = fillColor.copy(alpha = 0.92f)
+            )
+            drawPath(
+                path = path,
+                color = Color.White,
+                style = Stroke(width = 1.dp.toPx())
+            )
             if (municipality.code == selectedMunicipalityCode) {
-                drawPath(
-                    path = path,
-                    color = Ink.copy(alpha = 0.6f),
-                    style = Stroke(width = 2.5.dp.toPx())
-                )
+                selectedMunicipality = path to fillColor
             }
         }
 
-        // A municipal border is shared by two polygons. Draw every geographical
-        // segment only once, so inner borders have the same weight as outer ones.
-        uniqueBoundarySegments(polygons).forEach { segment ->
-            drawLine(
-                color = Color.White.copy(alpha = 0.10f),
-                start = projection.toCanvasPoint(segment.start),
-                end = projection.toCanvasPoint(segment.end),
-                strokeWidth = 1.dp.toPx()
-            )
+        // Match TestKarta's layer ordering: draw the selected municipality after
+        // every normal outline so its dark border remains visible above neighbours.
+        selectedMunicipality?.let { (path, fillColor) ->
+            drawPath(path = path, color = fillColor)
+            drawPath(path = path, color = Ink, style = Stroke(width = 2.5.dp.toPx()))
         }
     }
 }
 
 private data class GeoPoint(val longitude: Double, val latitude: Double)
 
-private data class BoundarySegment(val start: GeoPoint, val end: GeoPoint)
-
-private data class BoundaryKey(val first: String, val second: String)
-
 private data class MunicipalityPolygon(
     val code: String,
     val name: String,
     val points: List<GeoPoint>
 )
-
-private fun uniqueBoundarySegments(polygons: List<MunicipalityPolygon>): List<BoundarySegment> {
-    val segments = linkedMapOf<BoundaryKey, BoundarySegment>()
-
-    polygons.forEach { municipality ->
-        val ring = municipality.points.let { points ->
-            if (points.size > 1 && points.first() == points.last()) points.dropLast(1) else points
-        }
-
-        ring.indices.forEach { index ->
-            val start = ring[index]
-            val end = ring[(index + 1) % ring.size]
-            val startKey = "${start.longitude}:${start.latitude}"
-            val endKey = "${end.longitude}:${end.latitude}"
-            val key = if (startKey < endKey) {
-                BoundaryKey(startKey, endKey)
-            } else {
-                BoundaryKey(endKey, startKey)
-            }
-            segments.putIfAbsent(key, BoundarySegment(start, end))
-        }
-    }
-
-    return segments.values.toList()
-}
 
 private data class RegionProjection(
     val longitudeScale: Double,
