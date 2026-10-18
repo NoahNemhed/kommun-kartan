@@ -68,8 +68,52 @@ fun MethodologyScreen(innerPadding: PaddingValues) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        item { CriteriaCard() }
         item { MaturityLevelsCard() }
+        item { DataSourcesCard() }
         item { Spacer(Modifier.height(Spacing.XXLarge)) }
+    }
+}
+
+private data class MethodologyCriterion(
+    val number: String,
+    val title: String,
+    val description: String,
+    val maximumPoints: Int
+)
+
+private val methodologyCriteria = listOf(
+    MethodologyCriterion("01", "Kommunal AI-policy", "Antagen policy eller riktlinje för hur AI får användas i verksamheten.", 15),
+    MethodologyCriterion("02", "Formell AI-styrning & strategi", "Utsedd ansvarig, styrgrupp eller strategi med mål och uppföljning.", 20),
+    MethodologyCriterion("03", "Konkreta verksamhetsnära piloter", "Pågående eller genomförda piloter där AI används i kommunens egen verksamhet.", 25),
+    MethodologyCriterion("04", "Medborgarnära tjänster", "AI-stöd i tjänster som invånare använder direkt, till exempel chatt eller e-tjänster.", 20),
+    MethodologyCriterion("05", "Öppna data & API:er", "Publicerade datamängder och API:er enligt öppna standarder.", 20)
+)
+
+@Composable
+private fun CriteriaCard() {
+    MethodologyCard(title = "Kriterier", trailingLabel = "MAX 100 P") {
+        methodologyCriteria.forEachIndexed { index, criterion ->
+            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Column(modifier = Modifier.padding(vertical = Spacing.Medium)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(text = criterion.number, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(Spacing.Medium))
+                    Text(text = criterion.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "${criterion.maximumPoints} P",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(Spacing.XSmall))
+                Text(
+                    text = criterion.description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
@@ -106,7 +150,39 @@ private fun MaturityLevelsCard() {
 }
 
 @Composable
-private fun MethodologyCard(title: String, content: @Composable () -> Unit) {
+private fun DataSourcesCard() {
+    MethodologyCard(title = "Datakällor") {
+        DataSource(
+            title = "Kommungränser",
+            description = "Öppen GeoJSON från okfse/sweden-geojson, filtrerad till Skåne län. Kartfilen är inbäddad i appen för att fungera utan uppkoppling."
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        DataSource(
+            title = "Indexpoäng",
+            description = "Den versionshanterade filen municipality_scores.json (version 1) är inbäddad i appen. Den innehåller kommun och totalpoäng, men ännu inte kriteriepoäng eller evidens per kommun."
+        )
+    }
+}
+
+@Composable
+private fun DataSource(title: String, description: String) {
+    Column(modifier = Modifier.padding(vertical = Spacing.Medium)) {
+        Text(text = title, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(Spacing.XSmall))
+        Text(
+            text = description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun MethodologyCard(
+    title: String,
+    trailingLabel: String? = null,
+    content: @Composable () -> Unit
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(CornerRadius.Card),
@@ -114,7 +190,19 @@ private fun MethodologyCard(title: String, content: @Composable () -> Unit) {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(modifier = Modifier.padding(Spacing.Large)) {
-            Text(text = title, style = MaterialTheme.typography.titleLarge)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                trailingLabel?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             Spacer(Modifier.height(Spacing.Small))
             content()
         }
