@@ -70,6 +70,7 @@ fun MethodologyScreen(innerPadding: PaddingValues) {
         }
         item { CriteriaCard() }
         item { MaturityLevelsCard() }
+        item { DataSourcesCard() }
         item { Spacer(Modifier.height(Spacing.XXLarge)) }
     }
 }
@@ -145,6 +146,34 @@ private fun MaturityLevelsCard() {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DataSourcesCard() {
+    MethodologyCard(title = "Datakällor") {
+        DataSource(
+            title = "Kommungränser",
+            description = "Öppen GeoJSON från okfse/sweden-geojson, filtrerad till Skåne län. Kartfilen är inbäddad i appen för att fungera utan uppkoppling."
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        DataSource(
+            title = "Indexpoäng",
+            description = "Den versionshanterade filen municipality_scores.json (version 1) är inbäddad i appen. Den innehåller kommun och totalpoäng, men ännu inte kriteriepoäng eller evidens per kommun."
+        )
+    }
+}
+
+@Composable
+private fun DataSource(title: String, description: String) {
+    Column(modifier = Modifier.padding(vertical = Spacing.Medium)) {
+        Text(text = title, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(Spacing.XSmall))
+        Text(
+            text = description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
