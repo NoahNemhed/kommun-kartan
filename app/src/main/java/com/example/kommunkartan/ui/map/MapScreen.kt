@@ -58,6 +58,7 @@ import com.example.kommunkartan.ui.theme.CornerRadius
 import com.example.kommunkartan.ui.theme.Good
 import com.example.kommunkartan.ui.theme.Spacing
 import com.example.kommunkartan.ui.theme.Warning
+import com.example.kommunkartan.ui.methodology.MethodologyScreen
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.PI
@@ -80,6 +81,31 @@ fun MapScreen(viewModel: MapViewModel = viewModel()) {
             )
         }
     ) { innerPadding ->
+        when (uiState.selectedTab) {
+            0 -> MapContent(
+                innerPadding = innerPadding,
+                uiState = uiState,
+                onQueryChanged = viewModel::updateSearchQuery,
+                onMunicipalitySelected = viewModel::selectMunicipality
+            )
+            2 -> MethodologyScreen(innerPadding = innerPadding)
+            else -> MapContent(
+                innerPadding = innerPadding,
+                uiState = uiState,
+                onQueryChanged = viewModel::updateSearchQuery,
+                onMunicipalitySelected = viewModel::selectMunicipality
+            )
+        }
+    }
+}
+
+@Composable
+private fun MapContent(
+    innerPadding: androidx.compose.foundation.layout.PaddingValues,
+    uiState: MapUiState,
+    onQueryChanged: (String) -> Unit,
+    onMunicipalitySelected: (String) -> Unit
+) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -92,7 +118,7 @@ fun MapScreen(viewModel: MapViewModel = viewModel()) {
             item {
                 SearchField(
                     query = uiState.searchQuery,
-                    onQueryChanged = viewModel::updateSearchQuery
+                    onQueryChanged = onQueryChanged
                 )
             }
             item {
@@ -106,13 +132,12 @@ fun MapScreen(viewModel: MapViewModel = viewModel()) {
             item {
                 MapCard(
                     uiState = uiState,
-                    onMunicipalitySelected = viewModel::selectMunicipality
+                    onMunicipalitySelected = onMunicipalitySelected
                 )
             }
             item { Spacer(Modifier.height(Spacing.XLarge)) }
         }
     }
-}
 
 @Composable
 private fun AppHeader() {
