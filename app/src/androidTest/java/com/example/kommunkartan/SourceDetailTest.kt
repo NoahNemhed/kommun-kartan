@@ -14,6 +14,17 @@ class SourceDetailTest {
     @get:Rule val compose = createComposeRule()
     private val municipality = MunicipalityScore(MunicipalityCode("1280"), "Malmö", AiReadinessIndex(0))
 
+    @Test fun displaysOnlyRegisteredCriteriaWithTheirDescriptions() {
+        val source = MunicipalSource("fixture", municipality.municipalityCode, criterionIds = setOf("01", "05"))
+        compose.setContent { KommunkartanTheme {
+            SourceDetailScreen(municipality, source.id, MunicipalSourceRepository(listOf(source)))
+        } }
+        compose.onNodeWithText("01 · Kommunal AI-policy").performScrollTo().assertExists()
+        compose.onNodeWithText(aiCriteria.first().description).performScrollTo().assertExists()
+        compose.onNodeWithText("05 · Öppna data & API:er").performScrollTo().assertExists()
+        compose.onNodeWithText("02 · Formell AI-styrning & strategi").assertDoesNotExist()
+    }
+
     @Test fun displaysEvidenceAndSnippetVerbatim() {
         val source = MunicipalSource("fixture", municipality.municipalityCode,
             evidence = "Syntetisk testevidens", snippet = "Syntetiskt testutdrag")

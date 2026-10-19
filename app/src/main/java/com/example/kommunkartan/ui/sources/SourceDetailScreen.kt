@@ -44,6 +44,7 @@ fun SourceDetailScreen(
                     SourceEvidence("Utdrag ur källan", source.snippet, "Inget källutdrag har registrerats.")
                 }
             }
+            item { SourceCard { SourceCriteriaSection(source, showDescriptions = true) } }
         }
     }
 }
