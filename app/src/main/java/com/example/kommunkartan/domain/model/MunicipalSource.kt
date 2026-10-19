@@ -10,7 +10,8 @@ data class MunicipalSource(
     val url: String? = null,
     val criterionIds: Set<String> = emptySet(),
     val evidence: String? = null,
-    val snippet: String? = null
+    val snippet: String? = null,
+    val isDemo: Boolean = false
 ) {
     init { require(id.isNotBlank()) { "A source requires a stable ID." } }
 

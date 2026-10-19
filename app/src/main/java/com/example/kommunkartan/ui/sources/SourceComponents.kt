@@ -1,6 +1,7 @@
 package com.example.kommunkartan.ui.sources
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -41,6 +42,19 @@ fun SourceHeading(text: String) {
 @Composable
 fun SourceMetadata(source: MunicipalSource, municipalityName: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.Medium)) {
+        if (source.isDemo) {
+            Column(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(CornerRadius.Large)).padding(Spacing.Medium),
+                verticalArrangement = Arrangement.spacedBy(Spacing.XSmall)
+            ) {
+                Text("Demonstrationsdata", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Text(
+                    "Fiktiv källa för att visa appens funktioner. Datum, utdrag och kriteriekopplingar är exempel, inte uppgifter om kommunen. Exempellänkar leder till example.org.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
         SourceMetadataField("Typ", source.displayType)
         SourceMetadataField("Publiceringsdatum", formatSourceDate(source.publicationDate))
         municipalityName?.let { SourceMetadataField("Kommun", it) }

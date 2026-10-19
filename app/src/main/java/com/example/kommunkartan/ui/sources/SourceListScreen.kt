@@ -46,6 +46,7 @@ fun SourceListScreen(
             SourceCard {
                 SourceHeading("Inga källor ännu")
                 Text("Inga källor har registrerats för ${municipality.municipalityName}.")
+                Text("När verifierade underlag registreras visas de här tillsammans med sina kriterier.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         items(sources, key = { it.id }) { source ->

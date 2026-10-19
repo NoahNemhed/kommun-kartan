@@ -33,3 +33,40 @@ Appen validerar kommun och käll-ID tillsammans. Okända ID:n visar ett fel med
 återgång till rätt lista. Vald källa och listans rullningsläge sparas över
 Androids tillståndsåterställning. Androids bakåtnavigering ersätter webbläsarens
 historik; listan kan öppnas igen och en källa väljas på nytt.
+
+Kommunanalysen nås från vald kommun på kartan eller från en namnsökning.
+"Visa källor" finns en gång i analysens kort för verifieringsunderlag och
+fungerar även vid noll källor. Listans återlänk och Androids bakåtknapp återgår
+till samma kommun. Inläsningsfel visas separat från en tom datamängd.
+
+## Verifiering och kvarstående Jira-underlag
+
+Kör med Android Studios JBR: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+:app:lintDebug :app:connectedDebugAndroidTest` (ansluten emulator krävs).
+Emulatortesterna täcker Malmö och Lund med kontrollerade testposter, Bjuv utan
+källor, originalkällans browser-intent, tillståndsåterställning och alla 33
+kommuners registrerade koder. Testerna tillför inga produktionsposter.
+
+AP-35–AP-45 behöver fortfarande verifierade källtitlar, typer, datum, URL:er,
+evidens och uttryckliga kriteriesamband från dataägaren för granskning mot
+verkliga kommunala dokument. Det är ett datakompletteringsbehov, inte ett
+skäl att skapa påhittade underlag. Browser-intent verifieras i test utan att
+hämta externa testdokument. Manuell granskning av riktiga dokument återstår.
+
+Appen har en karta och metodik. Fliken Kommuner visar i befintlig kod samma
+karta; någon separat native rankningsskärm ingår inte i dessa källärenden.
+UI-referensen är användarens `kommunkartan-mockup`; den är inte en datakälla.
+
+## Demonstration i debugbyggen
+
+På användarens begäran finns fyra tydligt märkta, fiktiva källor i
+`app/src/debug/assets/municipality_sources.json`: två för Malmö och två för Lund.
+Androids debugvariant ersätter huvudfilen med denna demoasset. Releasevarianten
+använder fortfarande den tomma huvudfilen; demoposterna levereras inte i release.
+Fältet `demo: true` visar en synlig varning både i listan och i källdetaljer.
+Datum, utdrag och kriteriesamband är påhittade UI-exempel. Alla exempellänkar
+går till example.org. Den andra Lund-posten visar saknade metadata; Bjuv är
+fortfarande ett exempel på en kommun utan källor.
+
+Öppna appen i debugläge, sök Malmö eller Lund, välj kommunen och tryck
+"Visa källor" och därefter "Visa källdetaljer".

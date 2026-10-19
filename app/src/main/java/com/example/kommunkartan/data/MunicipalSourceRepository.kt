@@ -22,6 +22,10 @@ class MunicipalSourceRepository(val sources: List<MunicipalSource>) {
     companion object {
         fun load(assets: AssetManager): MunicipalSourceRepository {
             val json = assets.open("municipality_sources.json").bufferedReader().use { it.readText() }
+            return fromJson(json)
+        }
+
+        fun fromJson(json: String): MunicipalSourceRepository {
             val root = JSONObject(json)
             require(root.getInt("version") == 1) { "Unsupported source schema version." }
             val records = root.getJSONArray("sources")
@@ -38,7 +42,8 @@ class MunicipalSourceRepository(val sources: List<MunicipalSource>) {
                         (0 until ids.length()).map { ids.getString(it) }.toSet()
                     } ?: emptySet(),
                     evidence = entry.optionalText("evidence"),
-                    snippet = entry.optionalText("snippet")
+                    snippet = entry.optionalText("snippet"),
+                    isDemo = entry.optBoolean("demo", false)
                 )
             })
         }

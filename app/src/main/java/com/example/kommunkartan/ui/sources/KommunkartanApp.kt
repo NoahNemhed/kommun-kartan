@@ -18,9 +18,14 @@ import com.example.kommunkartan.ui.map.MapScreen
 import com.example.kommunkartan.ui.map.MapViewModel
 
 @Composable
-fun KommunkartanApp(incomingLink: String? = null, onLinkHandled: () -> Unit = {}) {
+fun KommunkartanApp(
+    incomingLink: String? = null,
+    onLinkHandled: () -> Unit = {},
+    sourceRepository: MunicipalSourceRepository? = null
+) {
     val map: MapViewModel = viewModel()
     var routeUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailCode by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(incomingLink) {
         if (incomingLink != null) {
             routeUri = incomingLink
@@ -28,18 +33,39 @@ fun KommunkartanApp(incomingLink: String? = null, onLinkHandled: () -> Unit = {}
         }
     }
     val context = LocalContext.current
-    val repository = remember(context) { runCatching { MunicipalSourceRepository.load(context.assets) } }
+    val repository = remember(context, sourceRepository) { runCatching { sourceRepository ?: MunicipalSourceRepository.load(context.assets) } }
     val route = SourceRoute.parse(routeUri)
     val municipality = route?.let { map.uiState.scoreFor(it.municipalityCode.value) }
     LaunchedEffect(route?.municipalityCode) {
-        route?.let { map.selectMunicipality(it.municipalityCode.value) }
+        route?.let {
+            map.selectMunicipality(it.municipalityCode.value)
+            detailCode = it.municipalityCode.value
+        }
     }
-    if (routeUri == null) {
-        MapScreen(map)
+    val detailMunicipality = detailCode?.let { map.uiState.scoreFor(it) }
+    if (routeUri == null && detailMunicipality == null) {
+        MapScreen(map, onMunicipalityDetails = { code ->
+            map.selectMunicipality(code)
+            detailCode = code
+        })
+    } else if (routeUri == null && detailMunicipality != null) {
+        Scaffold { padding ->
+            MunicipalityDetailScreen(
+                municipality = detailMunicipality,
+                sourceCount = repository.getOrNull()?.forMunicipality(detailMunicipality.municipalityCode)?.size,
+                onShowSources = { routeUri = SourceRoute(detailMunicipality.municipalityCode).toUri() },
+                onBack = { detailCode = null },
+                innerPadding = padding
+            )
+        }
     } else {
         Scaffold { padding ->
             if (route != null && municipality != null && repository.isSuccess) {
-                SourceFlowScreen(municipality, repository.getOrThrow(), route.sourceId, padding, onExit = { routeUri = null })
+                SourceFlowScreen(
+                    municipality, repository.getOrThrow(), route.sourceId, padding,
+                    onExit = { routeUri = null },
+                    exitLabel = "Till kommunanalys – ${municipality.municipalityName}"
+                )
             } else {
                 BackHandler { routeUri = null }
                 Column(Modifier.fillMaxSize().padding(padding)) {
