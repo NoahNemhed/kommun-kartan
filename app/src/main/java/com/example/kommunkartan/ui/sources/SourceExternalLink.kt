@@ -5,7 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Modifier
+import com.example.kommunkartan.ui.theme.CornerRadius
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import com.example.kommunkartan.domain.model.validSourceUrl
@@ -18,7 +22,7 @@ fun SourceExternalLink(url: String?, label: String = "Öppna källa i webbläsar
     if (safeUrl == null) {
         Text(if (url.isNullOrBlank()) "Originallänk saknas" else "Originallänken är ogiltig")
     } else {
-        TextButton(onClick = {
+        OutlinedButton(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(CornerRadius.Large), onClick = {
             try {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
                     addCategory(Intent.CATEGORY_BROWSABLE)

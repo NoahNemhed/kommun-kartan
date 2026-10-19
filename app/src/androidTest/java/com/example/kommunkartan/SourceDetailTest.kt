@@ -3,6 +3,7 @@ package com.example.kommunkartan
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertHasClickAction
 import com.example.kommunkartan.data.MunicipalSourceRepository
 import com.example.kommunkartan.domain.model.*
 import com.example.kommunkartan.ui.sources.SourceDetailScreen
@@ -13,6 +14,14 @@ import org.junit.Test
 class SourceDetailTest {
     @get:Rule val compose = createComposeRule()
     private val municipality = MunicipalityScore(MunicipalityCode("1280"), "Malmö", AiReadinessIndex(0))
+
+    @Test fun originalDocumentHasTheRequestedAccessibleButton() {
+        val source = MunicipalSource("fixture", municipality.municipalityCode, url = "https://example.org/fixture")
+        compose.setContent { KommunkartanTheme {
+            SourceDetailScreen(municipality, source.id, MunicipalSourceRepository(listOf(source)))
+        } }
+        compose.onNodeWithText("Öppna originalkälla").performScrollTo().assertHasClickAction()
+    }
 
     @Test fun displaysOnlyRegisteredCriteriaWithTheirDescriptions() {
         val source = MunicipalSource("fixture", municipality.municipalityCode, criterionIds = setOf("01", "05"))

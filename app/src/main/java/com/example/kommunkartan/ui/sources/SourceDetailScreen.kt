@@ -34,6 +34,7 @@ fun SourceDetailScreen(
             item {
                 SourceCard {
                     SourceMetadata(source, municipality.municipalityName)
+                    SourceExternalLink(source.url, label = "Öppna originalkälla")
                     Text("Käll-ID: ${source.id}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
