@@ -25,7 +25,8 @@ fun SourceFlowScreen(
     repository: MunicipalSourceRepository,
     initialSourceId: String? = null,
     innerPadding: PaddingValues = PaddingValues(),
-    onExit: () -> Unit = {}
+    onExit: () -> Unit = {},
+    exitLabel: String = "Tillbaka"
 ) {
     var sourceId by rememberSaveable(municipality.municipalityCode.value, initialSourceId) { mutableStateOf(initialSourceId) }
     val listState = rememberLazyListState()
@@ -33,7 +34,7 @@ fun SourceFlowScreen(
     BackHandler(onBack = goBack)
     Column(Modifier.fillMaxSize().padding(innerPadding)) {
         TextButton(onClick = goBack) {
-            Text(if (sourceId != null) "Till källor – ${municipality.municipalityName}" else "Tillbaka")
+            Text(if (sourceId != null) "Till källor – ${municipality.municipalityName}" else exitLabel)
         }
         Box(Modifier.weight(1f)) {
             if (sourceId == null) {

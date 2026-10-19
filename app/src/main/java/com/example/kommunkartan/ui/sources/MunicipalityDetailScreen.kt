@@ -14,6 +14,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.paneTitle
 import androidx.activity.compose.BackHandler
 import com.example.kommunkartan.domain.model.MunicipalityScore
 import com.example.kommunkartan.ui.theme.CornerRadius
@@ -30,7 +32,7 @@ fun MunicipalityDetailScreen(
 ) {
     BackHandler(onBack = onBack)
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding),
+        modifier = Modifier.fillMaxSize().padding(innerPadding).semantics { paneTitle = "Kommunanalys – ${municipality.municipalityName}" },
         contentPadding = PaddingValues(Spacing.ScreenHorizontal),
         verticalArrangement = Arrangement.spacedBy(Spacing.Large)
     ) {

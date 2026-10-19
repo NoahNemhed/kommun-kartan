@@ -14,7 +14,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.activity.compose.BackHandler
 import com.example.kommunkartan.data.MunicipalSourceRepository
 import com.example.kommunkartan.domain.model.SourceRoute
-import com.example.kommunkartan.domain.model.MunicipalityCode
 import com.example.kommunkartan.ui.map.MapScreen
 import com.example.kommunkartan.ui.map.MapViewModel
 
@@ -38,7 +37,10 @@ fun KommunkartanApp(
     val route = SourceRoute.parse(routeUri)
     val municipality = route?.let { map.uiState.scoreFor(it.municipalityCode.value) }
     LaunchedEffect(route?.municipalityCode) {
-        route?.let { map.selectMunicipality(it.municipalityCode.value) }
+        route?.let {
+            map.selectMunicipality(it.municipalityCode.value)
+            detailCode = it.municipalityCode.value
+        }
     }
     val detailMunicipality = detailCode?.let { map.uiState.scoreFor(it) }
     if (routeUri == null && detailMunicipality == null) {
@@ -59,7 +61,11 @@ fun KommunkartanApp(
     } else {
         Scaffold { padding ->
             if (route != null && municipality != null && repository.isSuccess) {
-                SourceFlowScreen(municipality, repository.getOrThrow(), route.sourceId, padding, onExit = { routeUri = null })
+                SourceFlowScreen(
+                    municipality, repository.getOrThrow(), route.sourceId, padding,
+                    onExit = { routeUri = null },
+                    exitLabel = "Till kommunanalys – ${municipality.municipalityName}"
+                )
             } else {
                 BackHandler { routeUri = null }
                 Column(Modifier.fillMaxSize().padding(padding)) {
