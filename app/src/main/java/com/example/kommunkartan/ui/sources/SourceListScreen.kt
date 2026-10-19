@@ -55,6 +55,7 @@ fun SourceListScreen(
                         )
                     }
                     SourceExternalLink(source.url)
+                    SourceCriteriaSection(source)
                 }
             }
         }
