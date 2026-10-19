@@ -14,6 +14,16 @@ class SourceDetailTest {
     @get:Rule val compose = createComposeRule()
     private val municipality = MunicipalityScore(MunicipalityCode("1280"), "Malmö", AiReadinessIndex(0))
 
+    @Test fun displaysEvidenceAndSnippetVerbatim() {
+        val source = MunicipalSource("fixture", municipality.municipalityCode,
+            evidence = "Syntetisk testevidens", snippet = "Syntetiskt testutdrag")
+        compose.setContent { KommunkartanTheme {
+            SourceDetailScreen(municipality, source.id, MunicipalSourceRepository(listOf(source)))
+        } }
+        compose.onNodeWithText("Syntetisk testevidens").performScrollTo().assertExists()
+        compose.onNodeWithText("Syntetiskt testutdrag").performScrollTo().assertExists()
+    }
+
     @Test fun displaysSourceMetadata() {
         val source = MunicipalSource("fixture", municipality.municipalityCode,
             title = "Testkälla", type = "Testtyp", publicationDate = "2024-02-29")

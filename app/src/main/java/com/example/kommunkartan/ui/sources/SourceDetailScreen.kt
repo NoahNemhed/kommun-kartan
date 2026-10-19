@@ -37,6 +37,13 @@ fun SourceDetailScreen(
                     Text("Käll-ID: ${source.id}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            item {
+                SourceCard {
+                    SourceHeading("Underlag och utdrag")
+                    SourceEvidence("Evidens", source.evidence, "Ingen evidens har registrerats.")
+                    SourceEvidence("Utdrag ur källan", source.snippet, "Inget källutdrag har registrerats.")
+                }
+            }
         }
     }
 }

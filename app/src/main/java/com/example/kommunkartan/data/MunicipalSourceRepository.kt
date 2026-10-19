@@ -36,7 +36,9 @@ class MunicipalSourceRepository(val sources: List<MunicipalSource>) {
                     url = entry.optionalText("url"),
                     criterionIds = entry.optJSONArray("criterionIds")?.let { ids ->
                         (0 until ids.length()).map { ids.getString(it) }.toSet()
-                    } ?: emptySet()
+                    } ?: emptySet(),
+                    evidence = entry.optionalText("evidence"),
+                    snippet = entry.optionalText("snippet")
                 )
             })
         }
