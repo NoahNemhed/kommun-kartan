@@ -62,6 +62,7 @@ import com.example.kommunkartan.ui.theme.Good
 import com.example.kommunkartan.ui.theme.Spacing
 import com.example.kommunkartan.ui.theme.Warning
 import com.example.kommunkartan.ui.methodology.MethodologyScreen
+import com.example.kommunkartan.ui.municipalities.MunicipalitiesTab
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.PI
@@ -92,6 +93,7 @@ fun MapScreen(viewModel: MapViewModel = viewModel(), onMunicipalityDetails: (Str
                 onMunicipalitySelected = viewModel::selectMunicipality,
                 onMunicipalityDetails = onMunicipalityDetails
             )
+            1 -> MunicipalitiesTab(municipalities = uiState.municipalityScores, innerPadding = innerPadding)
             2 -> MethodologyScreen(innerPadding = innerPadding)
             else -> MapContent(
                 innerPadding = innerPadding,
