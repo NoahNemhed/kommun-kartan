@@ -1,6 +1,14 @@
 package com.example.kommunkartan.ui.sources
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Modifier
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -15,12 +23,22 @@ fun SourceFlowScreen(
     municipality: MunicipalityScore,
     repository: MunicipalSourceRepository,
     initialSourceId: String? = null,
-    innerPadding: PaddingValues = PaddingValues()
+    innerPadding: PaddingValues = PaddingValues(),
+    onExit: () -> Unit = {}
 ) {
     var sourceId by rememberSaveable(municipality.municipalityCode.value, initialSourceId) { mutableStateOf(initialSourceId) }
-    if (sourceId == null) {
-        SourceListScreen(municipality, repository, innerPadding, onSourceSelected = { sourceId = it })
-    } else {
-        SourceDetailScreen(municipality, sourceId!!, repository, innerPadding)
+    val goBack: () -> Unit = { if (sourceId != null) sourceId = null else onExit() }
+    BackHandler(onBack = goBack)
+    Column(Modifier.fillMaxSize().padding(innerPadding)) {
+        TextButton(onClick = goBack) {
+            Text(if (sourceId != null) "Till källor – ${municipality.municipalityName}" else "Tillbaka")
+        }
+        Box(Modifier.weight(1f)) {
+            if (sourceId == null) {
+                SourceListScreen(municipality, repository, onSourceSelected = { sourceId = it })
+            } else {
+                SourceDetailScreen(municipality, sourceId!!, repository)
+            }
+        }
     }
 }
