@@ -30,7 +30,10 @@ class MunicipalSourceRepository(val sources: List<MunicipalSource>) {
                     title = entry.optionalText("title"),
                     type = entry.optionalText("type"),
                     publicationDate = entry.optionalText("publicationDate"),
-                    url = entry.optionalText("url")
+                    url = entry.optionalText("url"),
+                    criterionIds = entry.optJSONArray("criterionIds")?.let { ids ->
+                        (0 until ids.length()).map { ids.getString(it) }.toSet()
+                    } ?: emptySet()
                 )
             })
         }

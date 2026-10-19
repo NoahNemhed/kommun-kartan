@@ -54,6 +54,8 @@ fun SourceListScreen(
                             style = MaterialTheme.typography.bodyMedium.merge(TextStyle(lineBreak = LineBreak.Paragraph))
                         )
                     }
+                    SourceExternalLink(source.url)
+                    SourceCriteriaSection(source)
                 }
             }
         }

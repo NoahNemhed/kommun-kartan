@@ -14,3 +14,9 @@ klassificering; ingen källtaxonomi har definierats i befintlig data.
 Tester använder uttryckligen syntetiska poster. Dessa ska inte kopieras till
 produktionsfilen. Källskärmen är en Compose-skärm; kommun- och detaljnavigering
 kopplas in i senare beroendegrenar.
+
+`criterionIds` är en valfri lista av befintliga kriterienummer ("01"–"05").
+Ange endast uttryckligen verifierade samband. Flera kriterier kan anges.
+Tom lista betyder att koppling saknas, inte att kriterierna är uppfyllda.
+Okända ID:n visas som en ofullständig koppling och tilldelas aldrig ett kriterium.
+Kriteriernas namn, beskrivningar och poäng delas med metodikskärmen.

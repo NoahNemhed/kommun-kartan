@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.kommunkartan.domain.model.aiCriteria
 import com.example.kommunkartan.domain.model.MaturityLevel
 import com.example.kommunkartan.ui.theme.Accent
 import com.example.kommunkartan.ui.theme.Bad
@@ -75,25 +76,10 @@ fun MethodologyScreen(innerPadding: PaddingValues) {
     }
 }
 
-private data class MethodologyCriterion(
-    val number: String,
-    val title: String,
-    val description: String,
-    val maximumPoints: Int
-)
-
-private val methodologyCriteria = listOf(
-    MethodologyCriterion("01", "Kommunal AI-policy", "Antagen policy eller riktlinje för hur AI får användas i verksamheten.", 15),
-    MethodologyCriterion("02", "Formell AI-styrning & strategi", "Utsedd ansvarig, styrgrupp eller strategi med mål och uppföljning.", 20),
-    MethodologyCriterion("03", "Konkreta verksamhetsnära piloter", "Pågående eller genomförda piloter där AI används i kommunens egen verksamhet.", 25),
-    MethodologyCriterion("04", "Medborgarnära tjänster", "AI-stöd i tjänster som invånare använder direkt, till exempel chatt eller e-tjänster.", 20),
-    MethodologyCriterion("05", "Öppna data & API:er", "Publicerade datamängder och API:er enligt öppna standarder.", 20)
-)
-
 @Composable
 private fun CriteriaCard() {
     MethodologyCard(title = "Kriterier", trailingLabel = "MAX 100 P") {
-        methodologyCriteria.forEachIndexed { index, criterion ->
+        aiCriteria.forEachIndexed { index, criterion ->
             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Column(modifier = Modifier.padding(vertical = Spacing.Medium)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
