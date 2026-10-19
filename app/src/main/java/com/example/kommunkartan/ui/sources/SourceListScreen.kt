@@ -7,6 +7,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Button
@@ -24,11 +29,13 @@ fun SourceListScreen(
     municipality: MunicipalityScore,
     repository: MunicipalSourceRepository,
     innerPadding: PaddingValues = PaddingValues(),
-    onSourceSelected: ((String) -> Unit)? = null
+    onSourceSelected: ((String) -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val sources = repository.forMunicipality(municipality.municipalityCode)
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding),
+        modifier = Modifier.fillMaxSize().padding(innerPadding).semantics { paneTitle = "Källor – ${municipality.municipalityName}" },
+        state = listState,
         contentPadding = PaddingValues(Spacing.ScreenHorizontal),
         verticalArrangement = Arrangement.spacedBy(Spacing.Medium)
     ) {
@@ -49,7 +56,7 @@ fun SourceListScreen(
                     onSourceSelected?.let { open ->
                         Button(
                             onClick = { open(source.id) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Visa källdetaljer: ${source.displayTitle}" },
                             shape = RoundedCornerShape(CornerRadius.Large),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.onSurface, contentColor = MaterialTheme.colorScheme.surface)
                         ) { Text("Visa källdetaljer") }

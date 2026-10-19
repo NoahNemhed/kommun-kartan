@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -27,6 +28,7 @@ fun SourceFlowScreen(
     onExit: () -> Unit = {}
 ) {
     var sourceId by rememberSaveable(municipality.municipalityCode.value, initialSourceId) { mutableStateOf(initialSourceId) }
+    val listState = rememberLazyListState()
     val goBack: () -> Unit = { if (sourceId != null) sourceId = null else onExit() }
     BackHandler(onBack = goBack)
     Column(Modifier.fillMaxSize().padding(innerPadding)) {
@@ -35,7 +37,7 @@ fun SourceFlowScreen(
         }
         Box(Modifier.weight(1f)) {
             if (sourceId == null) {
-                SourceListScreen(municipality, repository, onSourceSelected = { sourceId = it })
+                SourceListScreen(municipality, repository, onSourceSelected = { sourceId = it }, listState = listState)
             } else {
                 SourceDetailScreen(municipality, sourceId!!, repository)
             }

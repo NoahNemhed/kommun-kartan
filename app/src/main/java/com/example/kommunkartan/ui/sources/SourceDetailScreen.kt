@@ -9,6 +9,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.paneTitle
 import com.example.kommunkartan.data.MunicipalSourceRepository
 import com.example.kommunkartan.domain.model.MunicipalityScore
 import com.example.kommunkartan.ui.theme.Spacing
@@ -22,7 +24,7 @@ fun SourceDetailScreen(
 ) {
     val source = repository.find(municipality.municipalityCode, sourceId)
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding),
+        modifier = Modifier.fillMaxSize().padding(innerPadding).semantics { paneTitle = "Källdetaljer – ${municipality.municipalityName}" },
         contentPadding = PaddingValues(Spacing.ScreenHorizontal),
         verticalArrangement = Arrangement.spacedBy(Spacing.Medium)
     ) {
