@@ -23,4 +23,12 @@ class MunicipalSourceRepositoryTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun rejectsMissingIds() { MunicipalSource(" ", malmo) }
+
+    @Test fun resolvesStableIdOnlyWithinTheRequestedMunicipality() {
+        val source = MunicipalSource("fixture-malmo", malmo)
+        val repository = MunicipalSourceRepository(listOf(source))
+        assertEquals(source, repository.find(malmo, source.id))
+        assertNull(repository.find(lund, source.id))
+        assertNull(repository.find(malmo, "missing"))
+    }
 }
