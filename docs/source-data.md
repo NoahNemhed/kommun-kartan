@@ -20,3 +20,7 @@ Ange endast uttryckligen verifierade samband. Flera kriterier kan anges.
 Tom lista betyder att koppling saknas, inte att kriterierna är uppfyllda.
 Okända ID:n visas som en ofullständig koppling och tilldelas aldrig ett kriterium.
 Kriteriernas namn, beskrivningar och poäng delas med metodikskärmen.
+
+`evidence` och `snippet` är valfria textfält för granskad evidens respektive
+källutdrag. De visas som vanlig, markerbar text och tolkas aldrig som HTML.
+Lägg inte till sammanfattningar eller citat som saknar verifierat underlag.

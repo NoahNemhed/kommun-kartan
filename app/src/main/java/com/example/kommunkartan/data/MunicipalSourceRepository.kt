@@ -16,6 +16,9 @@ class MunicipalSourceRepository(val sources: List<MunicipalSource>) {
     fun forMunicipality(code: MunicipalityCode): List<MunicipalSource> =
         sources.filter { it.municipalityCode == code }
 
+    fun find(code: MunicipalityCode, sourceId: String): MunicipalSource? =
+        sources.firstOrNull { it.id == sourceId && it.municipalityCode == code }
+
     companion object {
         fun load(assets: AssetManager): MunicipalSourceRepository {
             val json = assets.open("municipality_sources.json").bufferedReader().use { it.readText() }
@@ -33,7 +36,9 @@ class MunicipalSourceRepository(val sources: List<MunicipalSource>) {
                     url = entry.optionalText("url"),
                     criterionIds = entry.optJSONArray("criterionIds")?.let { ids ->
                         (0 until ids.length()).map { ids.getString(it) }.toSet()
-                    } ?: emptySet()
+                    } ?: emptySet(),
+                    evidence = entry.optionalText("evidence"),
+                    snippet = entry.optionalText("snippet")
                 )
             })
         }
