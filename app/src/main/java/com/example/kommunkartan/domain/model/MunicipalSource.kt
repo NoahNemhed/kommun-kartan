@@ -6,7 +6,8 @@ data class MunicipalSource(
     val municipalityCode: MunicipalityCode,
     val title: String? = null,
     val type: String? = null,
-    val publicationDate: String? = null
+    val publicationDate: String? = null,
+    val url: String? = null
 ) {
     init { require(id.isNotBlank()) { "A source requires a stable ID." } }
 

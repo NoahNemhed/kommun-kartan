@@ -1,0 +1,16 @@
+# Källdata
+
+Appen läser `app/src/main/assets/municipality_sources.json` offline, på samma sätt
+som indexpoängen. Inga verifierade kommunkällor finns i repositoryt; listan är
+därför tom. Lägg endast till granskade uppgifter. Indexpoäng är inte evidens.
+
+Schema version 1 har en `sources`-lista. Varje post behöver ett permanent, unikt
+`id` och en fyrsiffrig `municipalityCode` som matchar kommunregistret. Behåll ID
+vid metadataändringar och omsortering. Valfria fält är `title`, `type`,
+`publicationDate` (fullständigt ISO-datum, ÅÅÅÅ-MM-DD) och `url`.
+Saknade värden lämnas som null eller utelämnas. Typ återger dataleverantörens
+klassificering; ingen källtaxonomi har definierats i befintlig data.
+
+Tester använder uttryckligen syntetiska poster. Dessa ska inte kopieras till
+produktionsfilen. Källskärmen är en Compose-skärm; kommun- och detaljnavigering
+kopplas in i senare beroendegrenar.

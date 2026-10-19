@@ -8,11 +8,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.LineBreak
 import com.example.kommunkartan.domain.model.MunicipalityScore
 import com.example.kommunkartan.data.MunicipalSourceRepository
 import com.example.kommunkartan.ui.theme.Spacing
@@ -44,6 +47,13 @@ fun SourceListScreen(
                     Text(source.displayTitle, style = MaterialTheme.typography.titleMedium)
                     Text("Typ: ${source.displayType}", style = MaterialTheme.typography.bodyMedium)
                     Text(formatSourceDate(source.publicationDate), style = MaterialTheme.typography.bodyMedium)
+                    SelectionContainer {
+                        Text(
+                            text = source.url?.takeIf { it.isNotBlank() } ?: "URL saknas",
+                            modifier = Modifier.fillMaxWidth(),
+                            style = MaterialTheme.typography.bodyMedium.merge(TextStyle(lineBreak = LineBreak.Paragraph))
+                        )
+                    }
                 }
             }
         }
