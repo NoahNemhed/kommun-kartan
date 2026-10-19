@@ -42,6 +42,7 @@ fun SourceListScreen(
                     verticalArrangement = Arrangement.spacedBy(Spacing.Small)
                 ) {
                     Text(source.displayTitle, style = MaterialTheme.typography.titleMedium)
+                    Text("Typ: ${source.displayType}", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
