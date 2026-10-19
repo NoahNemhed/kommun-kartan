@@ -18,6 +18,7 @@ class MunicipalitySourcesTest {
         compose.setContent { KommunkartanTheme {
             MunicipalityDetailScreen(municipality, 0, onShowSources = { opened = true }, onBack = {})
         } }
+        compose.onNodeWithTag("municipality-analysis").performScrollToNode(hasText("Visa källor"))
         compose.onNodeWithText("Inga källdokument är kopplade till Malmö ännu.").performScrollTo().assertExists()
         compose.onAllNodesWithText("Visa källor").assertCountEquals(1)
         compose.onNodeWithText("Visa källor").performScrollTo().performClick()
@@ -28,6 +29,7 @@ class MunicipalitySourcesTest {
         compose.setContent { KommunkartanTheme {
             MunicipalityDetailScreen(municipality, null, onShowSources = {}, onBack = {})
         } }
+        compose.onNodeWithTag("municipality-analysis").performScrollToNode(hasText("Visa källor"))
         compose.onNodeWithText("Antal källor kunde inte läsas in.").performScrollTo().assertExists()
         compose.onNodeWithText("Inga källdokument är kopplade till Malmö ännu.").assertDoesNotExist()
     }

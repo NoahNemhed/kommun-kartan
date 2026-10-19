@@ -1,69 +1,87 @@
 package com.example.kommunkartan.ui.sources
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.paneTitle
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import com.example.kommunkartan.ui.theme.PlexMono
+import com.example.kommunkartan.domain.model.MunicipalityAnalysis
 import com.example.kommunkartan.domain.model.MunicipalityScore
-import com.example.kommunkartan.ui.theme.CornerRadius
 import com.example.kommunkartan.ui.theme.Spacing
 
-/** Uses existing total scores; no per-criterion results are inferred. */
+/** Native rendering of AnalysPage from the approved mockup. */
 @Composable
 fun MunicipalityDetailScreen(
     municipality: MunicipalityScore,
     sourceCount: Int?,
     onShowSources: () -> Unit,
     onBack: () -> Unit,
-    innerPadding: PaddingValues = PaddingValues()
+    innerPadding: PaddingValues = PaddingValues(),
+    analysis: MunicipalityAnalysis = MunicipalityAnalysis(municipality, listOf(municipality)),
+    onMunicipalityChange: (String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
+    val listState = rememberLazyListState()
+    LaunchedEffect(municipality.municipalityCode) { listState.scrollToItem(0) }
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding).semantics { paneTitle = "Kommunanalys – ${municipality.municipalityName}" },
-        contentPadding = PaddingValues(Spacing.ScreenHorizontal),
-        verticalArrangement = Arrangement.spacedBy(Spacing.Large)
+        state = listState,
+        modifier = Modifier.fillMaxSize().padding(innerPadding)
+            .testTag("municipality-analysis").semantics { paneTitle = "Kommunanalys – ${municipality.municipalityName}" },
+        contentPadding = PaddingValues(horizontal = Spacing.ScreenHorizontal, vertical = Spacing.ScreenTop),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { TextButton(onClick = onBack) { Text("Till kartan") } }
-        item { Text("KOMMUNANALYS · KOD ${municipality.municipalityCode.value}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        item { SourceHeading(municipality.municipalityName) }
         item {
-            SourceCard {
-                Text("${municipality.readinessIndex.totalScore}", style = MaterialTheme.typography.displayLarge)
-                Text("av 100 · ${municipality.readinessIndex.maturityLevel.label}", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onBack, contentPadding = PaddingValues(0.dp)) {
+                    Text("← ", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Till kartan", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+                if (analysis.assessment?.isDemo == true) {
+                    Text("Exempeldata", fontFamily = PlexMono, fontSize = 9.sp, lineHeight = 13.sp,
+                        color = Color(0xFF8A5A00), modifier = Modifier.background(Color(0xFFFFF8E1), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 2.dp))
+                }
+                var pickerOpen by rememberSaveable { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(onClick = { pickerOpen = true }, shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface)) {
+                        Text("${municipality.municipalityName}  ⌄", fontSize = 14.sp, fontWeight = FontWeight.Normal)
+                    }
+                    DropdownMenu(expanded = pickerOpen, onDismissRequest = { pickerOpen = false }) {
+                        analysis.municipalities.sortedBy { it.municipalityName }.forEach { option ->
+                            DropdownMenuItem(text = { Text(option.municipalityName) }, onClick = {
+                                pickerOpen = false
+                                onMunicipalityChange(option.municipalityCode.value)
+                            })
+                        }
+                    }
+                }
             }
         }
-        item {
-            SourceCard {
-                SourceHeading("Verifieringsunderlag")
-                Text(
-                    when (sourceCount) {
-                        null -> "Antal källor kunde inte läsas in."
-                        0 -> "Inga källdokument är kopplade till ${municipality.municipalityName} ännu."
-                        else -> "$sourceCount registrerade källor"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Button(
-                    onClick = onShowSources,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(CornerRadius.Large),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.onSurface, contentColor = MaterialTheme.colorScheme.surface)
-                ) { Text("Visa källor") }
-            }
+        item { AnalysisHeader(analysis) }
+        item { AnalysisStatistics(analysis) }
+        item { AnalysisSummary(analysis) }
+        item { AnalysisCriteria(analysis) }
+        item { AnalysisNeighbors(analysis, onMunicipalityChange) }
+        item { AnalysisSources(municipality, sourceCount, onShowSources) }
+        item { AnalysisPager(analysis, onMunicipalityChange) }
+        if (analysis.assessment?.isDemo == true) item {
+            AnalysisMutedText("Exempeldata: kriteriepoäng och styrkor är fiktiva och återger mockupens demonstration, inte en verifierad kommunbedömning.")
         }
     }
 }
