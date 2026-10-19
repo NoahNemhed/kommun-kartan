@@ -26,11 +26,17 @@ fun SourceDetailScreen(
         contentPadding = PaddingValues(Spacing.ScreenHorizontal),
         verticalArrangement = Arrangement.spacedBy(Spacing.Medium)
     ) {
-        item { Text("Källdetaljer · ${municipality.municipalityName}", style = MaterialTheme.typography.headlineMedium) }
+        item { Text("KÄLLDETALJER · ${municipality.municipalityName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (source == null) {
             item { Text("Källan kunde inte hittas för den här kommunen.") }
         } else {
-            item { Text(source.displayTitle, style = MaterialTheme.typography.titleLarge) }
+            item { SourceHeading(source.displayTitle) }
+            item {
+                SourceCard {
+                    SourceMetadata(source, municipality.municipalityName)
+                    Text("Käll-ID: ${source.id}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }

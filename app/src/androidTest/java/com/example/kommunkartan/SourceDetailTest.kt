@@ -1,0 +1,36 @@
+package com.example.kommunkartan
+
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import com.example.kommunkartan.data.MunicipalSourceRepository
+import com.example.kommunkartan.domain.model.*
+import com.example.kommunkartan.ui.sources.SourceDetailScreen
+import com.example.kommunkartan.ui.theme.KommunkartanTheme
+import org.junit.Rule
+import org.junit.Test
+
+class SourceDetailTest {
+    @get:Rule val compose = createComposeRule()
+    private val municipality = MunicipalityScore(MunicipalityCode("1280"), "Malmö", AiReadinessIndex(0))
+
+    @Test fun displaysSourceMetadata() {
+        val source = MunicipalSource("fixture", municipality.municipalityCode,
+            title = "Testkälla", type = "Testtyp", publicationDate = "2024-02-29")
+        compose.setContent { KommunkartanTheme {
+            SourceDetailScreen(municipality, source.id, MunicipalSourceRepository(listOf(source)))
+        } }
+        compose.onNodeWithText("Testkälla").assertExists()
+        compose.onNodeWithText("Testtyp").assertExists()
+        compose.onNodeWithText("29 februari 2024").performScrollTo().assertExists()
+    }
+
+    @Test fun wrongMunicipalityDoesNotExposeTheSource() {
+        val source = MunicipalSource("fixture", MunicipalityCode("1281"), title = "Annan kommuns källa")
+        compose.setContent { KommunkartanTheme {
+            SourceDetailScreen(municipality, source.id, MunicipalSourceRepository(listOf(source)))
+        } }
+        compose.onNodeWithText("Källan kunde inte hittas för den här kommunen.").assertExists()
+        compose.onNodeWithText("Annan kommuns källa").assertDoesNotExist()
+    }
+}
