@@ -56,3 +56,17 @@ hämta externa testdokument. Manuell granskning av riktiga dokument återstår.
 Appen har en karta och metodik. Fliken Kommuner visar i befintlig kod samma
 karta; någon separat native rankningsskärm ingår inte i dessa källärenden.
 UI-referensen är användarens `kommunkartan-mockup`; den är inte en datakälla.
+
+## Demonstration i debugbyggen
+
+På användarens begäran finns fyra tydligt märkta, fiktiva källor i
+`app/src/debug/assets/municipality_sources.json`: två för Malmö och två för Lund.
+Androids debugvariant ersätter huvudfilen med denna demoasset. Releasevarianten
+använder fortfarande den tomma huvudfilen; demoposterna levereras inte i release.
+Fältet `demo: true` visar en synlig varning både i listan och i källdetaljer.
+Datum, utdrag och kriteriesamband är påhittade UI-exempel. Alla exempellänkar
+går till example.org. Den andra Lund-posten visar saknade metadata; Bjuv är
+fortfarande ett exempel på en kommun utan källor.
+
+Öppna appen i debugläge, sök Malmö eller Lund, välj kommunen och tryck
+"Visa källor" och därefter "Visa källdetaljer".

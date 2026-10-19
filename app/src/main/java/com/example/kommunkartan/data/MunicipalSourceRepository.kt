@@ -42,7 +42,8 @@ class MunicipalSourceRepository(val sources: List<MunicipalSource>) {
                         (0 until ids.length()).map { ids.getString(it) }.toSet()
                     } ?: emptySet(),
                     evidence = entry.optionalText("evidence"),
-                    snippet = entry.optionalText("snippet")
+                    snippet = entry.optionalText("snippet"),
+                    isDemo = entry.optBoolean("demo", false)
                 )
             })
         }

@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "demo-malmo-policy",
+      "municipalityCode": "1280",
+      "demo": true,
+      "title": "Demokälla: AI-policy och styrning",
+      "type": "Fiktivt policydokument",
+      "publicationDate": "2025-01-15",
+      "url": "https://example.org/?demo=malmo-policy",
+      "criterionIds": ["01", "02"],
+      "evidence": "Detta är ett påhittat underlag för UI-demonstration. Det illustrerar hur en källa kan kopplas till både AI-policy och styrning. Innehållet säger ingenting om Malmös verkliga arbete.",
+      "snippet": "I detta fiktiva exempel beskriver ett policydokument ansvar, mänsklig granskning och uppföljning vid användning av AI."
+    },
+    {
+      "id": "demo-malmo-pilot",
+      "municipalityCode": "1280",
+      "demo": true,
+      "title": "Demokälla: Pilot för en digital invånartjänst",
+      "type": "Fiktiv projektrapport",
+      "publicationDate": "2025-03-10",
+      "url": "https://example.org/?demo=malmo-pilot",
+      "criterionIds": ["03", "04"],
+      "evidence": "Påhittad rapport som visar hur evidens och flera kriterier presenteras. Piloten och datumet är demonstrationsdata och beskriver inget verkligt kommunalt projekt.",
+      "snippet": "Det fiktiva pilotprojektet provar en digital frågetjänst i begränsad skala och utvärderar svarens kvalitet."
+    },
+    {
+      "id": "demo-lund-data",
+      "municipalityCode": "1281",
+      "demo": true,
+      "title": "Demokälla: Öppna data och API",
+      "type": "Fiktiv teknisk dokumentation",
+      "publicationDate": "2025-02-20",
+      "url": "https://example.org/?demo=lund-data",
+      "criterionIds": ["05"],
+      "evidence": "Fiktivt underlag för att visa kriteriet Öppna data och API:er. Det är inte dokumentation från Lund och ska inte användas för bedömning av kommunen.",
+      "snippet": "I exemplet beskrivs en påhittad datamängd med ett dokumenterat API och tydliga användningsvillkor."
+    },
+    {
+      "id": "demo-lund-incomplete",
+      "municipalityCode": "1281",
+      "demo": true,
+      "title": "Demokälla: Ofullständiga metadata",
+      "criterionIds": []
+    }
+  ]
+}
