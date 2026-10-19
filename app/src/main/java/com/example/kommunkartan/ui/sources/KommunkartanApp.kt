@@ -52,7 +52,7 @@ fun KommunkartanApp(
         Scaffold { padding ->
             MunicipalityDetailScreen(
                 municipality = detailMunicipality,
-                sourceCount = repository.getOrNull()?.forMunicipality(detailMunicipality.municipalityCode)?.size ?: 0,
+                sourceCount = repository.getOrNull()?.forMunicipality(detailMunicipality.municipalityCode)?.size,
                 onShowSources = { routeUri = SourceRoute(detailMunicipality.municipalityCode).toUri() },
                 onBack = { detailCode = null },
                 innerPadding = padding

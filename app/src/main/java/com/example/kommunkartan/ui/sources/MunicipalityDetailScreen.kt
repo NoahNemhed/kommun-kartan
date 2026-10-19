@@ -25,7 +25,7 @@ import com.example.kommunkartan.ui.theme.Spacing
 @Composable
 fun MunicipalityDetailScreen(
     municipality: MunicipalityScore,
-    sourceCount: Int,
+    sourceCount: Int?,
     onShowSources: () -> Unit,
     onBack: () -> Unit,
     innerPadding: PaddingValues = PaddingValues()
@@ -48,7 +48,15 @@ fun MunicipalityDetailScreen(
         item {
             SourceCard {
                 SourceHeading("Verifieringsunderlag")
-                Text("$sourceCount registrerade källor", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    when (sourceCount) {
+                        null -> "Antal källor kunde inte läsas in."
+                        0 -> "Inga källdokument är kopplade till ${municipality.municipalityName} ännu."
+                        else -> "$sourceCount registrerade källor"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Button(
                     onClick = onShowSources,
                     modifier = Modifier.fillMaxWidth(),
