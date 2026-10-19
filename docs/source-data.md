@@ -24,3 +24,12 @@ Kriteriernas namn, beskrivningar och poäng delas med metodikskärmen.
 `evidence` och `snippet` är valfria textfält för granskad evidens respektive
 källutdrag. De visas som vanlig, markerbar text och tolkas aldrig som HTML.
 Lägg inte till sammanfattningar eller citat som saknar verifierat underlag.
+
+## Androidnavigering
+
+Direktlänk till listan: `kommunkartan://kommuner/1280/kallor`.
+Detalj: samma adress följd av `/` och ett URI-kodat permanent käll-ID.
+Appen validerar kommun och käll-ID tillsammans. Okända ID:n visar ett fel med
+återgång till rätt lista. Vald källa och listans rullningsläge sparas över
+Androids tillståndsåterställning. Androids bakåtnavigering ersätter webbläsarens
+historik; listan kan öppnas igen och en källa väljas på nytt.

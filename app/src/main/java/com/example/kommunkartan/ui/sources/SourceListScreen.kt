@@ -1,63 +1,68 @@
 package com.example.kommunkartan.ui.sources
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Card
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.LineBreak
 import com.example.kommunkartan.domain.model.MunicipalityScore
 import com.example.kommunkartan.data.MunicipalSourceRepository
 import com.example.kommunkartan.ui.theme.Spacing
+import com.example.kommunkartan.ui.theme.CornerRadius
 
 @Composable
 fun SourceListScreen(
     municipality: MunicipalityScore,
     repository: MunicipalSourceRepository,
-    innerPadding: PaddingValues = PaddingValues()
+    innerPadding: PaddingValues = PaddingValues(),
+    onSourceSelected: ((String) -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val sources = repository.forMunicipality(municipality.municipalityCode)
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding),
+        modifier = Modifier.fillMaxSize().padding(innerPadding).semantics { paneTitle = "Källor – ${municipality.municipalityName}" },
+        state = listState,
         contentPadding = PaddingValues(Spacing.ScreenHorizontal),
         verticalArrangement = Arrangement.spacedBy(Spacing.Medium)
     ) {
-        item {
-            Text("Källor · ${municipality.municipalityName}", style = MaterialTheme.typography.headlineMedium)
-        }
+        item { Text("VERIFIERINGSUNDERLAG · ${municipality.municipalityName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item { SourceHeading("Källor – ${municipality.municipalityName}") }
+        item { Text("${sources.size} registrerade källor", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (sources.isEmpty()) item {
-            Text("Inga källor har registrerats för ${municipality.municipalityName}.")
+            SourceCard {
+                SourceHeading("Inga källor ännu")
+                Text("Inga källor har registrerats för ${municipality.municipalityName}.")
+            }
         }
         items(sources, key = { it.id }) { source ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(Spacing.Large),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.Small)
-                ) {
+            SourceCard {
                     Text(source.displayTitle, style = MaterialTheme.typography.titleMedium)
-                    Text("Typ: ${source.displayType}", style = MaterialTheme.typography.bodyMedium)
-                    Text(formatSourceDate(source.publicationDate), style = MaterialTheme.typography.bodyMedium)
-                    SelectionContainer {
-                        Text(
-                            text = source.url?.takeIf { it.isNotBlank() } ?: "URL saknas",
-                            modifier = Modifier.fillMaxWidth(),
-                            style = MaterialTheme.typography.bodyMedium.merge(TextStyle(lineBreak = LineBreak.Paragraph))
-                        )
+                    SourceMetadata(source)
+                    SourceCriteriaSection(source)
+                    onSourceSelected?.let { open ->
+                        Button(
+                            onClick = { open(source.id) },
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Visa källdetaljer: ${source.displayTitle}" },
+                            shape = RoundedCornerShape(CornerRadius.Large),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.onSurface, contentColor = MaterialTheme.colorScheme.surface)
+                        ) { Text("Visa källdetaljer") }
                     }
                     SourceExternalLink(source.url)
-                    SourceCriteriaSection(source)
                 }
-            }
         }
     }
 }
