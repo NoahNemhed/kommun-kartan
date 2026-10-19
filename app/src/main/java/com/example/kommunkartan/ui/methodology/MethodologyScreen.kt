@@ -201,4 +201,3 @@ private fun maturityColor(level: MaturityLevel): Color = when (level) {
     MaturityLevel.PILOT -> Accent
     MaturityLevel.ESTABLISHED -> Good
 }
-
