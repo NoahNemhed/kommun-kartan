@@ -13,9 +13,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.activity.compose.BackHandler
 import com.example.kommunkartan.data.MunicipalSourceRepository
+import com.example.kommunkartan.data.MunicipalityAnalysisRepository
+import com.example.kommunkartan.domain.model.MunicipalityAnalysis
 import com.example.kommunkartan.domain.model.SourceRoute
 import com.example.kommunkartan.ui.map.MapScreen
 import com.example.kommunkartan.ui.map.MapViewModel
+import com.example.kommunkartan.ui.map.AppBottomNavigation
 
 @Composable
 fun KommunkartanApp(
@@ -34,6 +37,12 @@ fun KommunkartanApp(
     }
     val context = LocalContext.current
     val repository = remember(context, sourceRepository) { runCatching { sourceRepository ?: MunicipalSourceRepository.load(context.assets) } }
+    val analysisRepository = remember(context) { runCatching { MunicipalityAnalysisRepository.load(context.assets) }.getOrNull() }
+    val selectTab: (Int) -> Unit = { tab ->
+        map.selectTab(tab)
+        routeUri = null
+        detailCode = null
+    }
     val route = SourceRoute.parse(routeUri)
     val municipality = route?.let { map.uiState.scoreFor(it.municipalityCode.value) }
     LaunchedEffect(route?.municipalityCode) {
@@ -49,17 +58,24 @@ fun KommunkartanApp(
             detailCode = code
         })
     } else if (routeUri == null && detailMunicipality != null) {
-        Scaffold { padding ->
+        Scaffold(bottomBar = { AppBottomNavigation(map.uiState.selectedTab, selectTab) }) { padding ->
             MunicipalityDetailScreen(
                 municipality = detailMunicipality,
                 sourceCount = repository.getOrNull()?.forMunicipality(detailMunicipality.municipalityCode)?.size,
                 onShowSources = { routeUri = SourceRoute(detailMunicipality.municipalityCode).toUri() },
                 onBack = { detailCode = null },
-                innerPadding = padding
+                innerPadding = padding,
+                analysis = MunicipalityAnalysis(detailMunicipality, map.uiState.municipalityScores,
+                    analysisRepository?.assessments?.get(detailMunicipality.municipalityCode.value),
+                    analysisRepository?.neighborCodes(detailMunicipality.municipalityCode.value) ?: emptySet()),
+                onMunicipalityChange = { code ->
+                    map.selectMunicipality(code)
+                    detailCode = code
+                }
             )
         }
     } else {
-        Scaffold { padding ->
+        Scaffold(bottomBar = { AppBottomNavigation(map.uiState.selectedTab, selectTab) }) { padding ->
             if (route != null && municipality != null && repository.isSuccess) {
                 SourceFlowScreen(
                     municipality, repository.getOrThrow(), route.sourceId, padding,

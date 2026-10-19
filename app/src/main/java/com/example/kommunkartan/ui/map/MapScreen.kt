@@ -78,7 +78,7 @@ fun MapScreen(viewModel: MapViewModel = viewModel(), onMunicipalityDetails: (Str
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            BottomNavigation(
+            AppBottomNavigation(
                 selectedTab = uiState.selectedTab,
                 onTabSelected = viewModel::selectTab
             )
@@ -597,47 +597,6 @@ private fun MapLegend() {
                         text = level.label,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BottomNavigation(selectedTab: Int, onTabSelected: (Int) -> Unit) {
-    val tabs = listOf("Karta", "Kommuner", "Metodik")
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outline)
-            .navigationBarsPadding()
-            .padding(vertical = Spacing.Small),
-        horizontalArrangement = Arrangement.SpaceEvenly
-    ) {
-        tabs.forEachIndexed { index, label ->
-            val selected = selectedTab == index
-            Column(
-                modifier = Modifier
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(CornerRadius.Medium))
-                    .clickable { onTabSelected(index) }
-                    .padding(horizontal = Spacing.Large, vertical = Spacing.XSmall),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (selected) {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = Spacing.XSmall)
-                            .width(20.dp)
-                            .height(2.dp)
-                            .background(MaterialTheme.colorScheme.onSurface)
                     )
                 }
             }

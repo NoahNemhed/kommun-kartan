@@ -33,6 +33,7 @@ class MunicipalitySourceFlowTest {
         compose.onNode(hasSetTextAction()).performTextClearance()
         compose.onNode(hasSetTextAction()).performTextInput(name)
         compose.onNode(hasText(name) and hasClickAction() and !hasSetTextAction()).performScrollTo().performClick()
+        compose.onNodeWithTag("municipality-analysis").performScrollToNode(hasText("Visa källor"))
         compose.onNodeWithText("Visa källor").performScrollTo().performClick()
     }
 
@@ -47,8 +48,10 @@ class MunicipalitySourceFlowTest {
             compose.onNodeWithText(if (name == "Malmö") "01 · Kommunal AI-policy" else "03 · Konkreta verksamhetsnära piloter").performScrollTo().assertExists()
             compose.onNodeWithText("Till källor – $name").performClick()
             compose.onNodeWithText("Till kommunanalys – $name").performClick()
-            compose.onNodeWithText("Visa källor").performScrollTo().assertExists()
-            compose.onNodeWithText("Till kartan").performScrollTo().performClick()
+            compose.onNodeWithTag("municipality-analysis").performScrollToNode(hasText("Visa källor"))
+        compose.onNodeWithText("Visa källor").performScrollTo().assertExists()
+            compose.onNodeWithTag("municipality-analysis").performScrollToIndex(0)
+            compose.onNodeWithText("Till kartan").performClick()
         }
     }
 
