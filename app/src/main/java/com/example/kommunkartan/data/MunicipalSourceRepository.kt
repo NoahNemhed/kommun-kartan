@@ -28,7 +28,8 @@ class MunicipalSourceRepository(val sources: List<MunicipalSource>) {
                     id = entry.getString("id"),
                     municipalityCode = MunicipalityCode(entry.getString("municipalityCode")),
                     title = entry.optionalText("title"),
-                    type = entry.optionalText("type")
+                    type = entry.optionalText("type"),
+                    publicationDate = entry.optionalText("publicationDate")
                 )
             })
         }

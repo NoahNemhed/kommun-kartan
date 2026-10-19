@@ -43,6 +43,7 @@ fun SourceListScreen(
                 ) {
                     Text(source.displayTitle, style = MaterialTheme.typography.titleMedium)
                     Text("Typ: ${source.displayType}", style = MaterialTheme.typography.bodyMedium)
+                    Text(formatSourceDate(source.publicationDate), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
