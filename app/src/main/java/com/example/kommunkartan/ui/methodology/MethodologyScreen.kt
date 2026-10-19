@@ -147,6 +147,11 @@ private fun DataSourcesCard() {
             title = "Indexpoäng",
             description = "Den versionshanterade filen municipality_scores.json (version 1) är inbäddad i appen. Den innehåller kommun och totalpoäng, men ännu inte kriteriepoäng eller evidens per kommun."
         )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        DataSource(
+            title = "Källdokument",
+            description = "municipality_sources.json innehåller registrerade källor och deras uttryckliga kriteriekopplingar. Inga verifierade källdokument har ännu lagts in. En tom källista visar att underlag saknas, inte vilken AI-mognad kommunen har."
+        )
     }
 }
 
