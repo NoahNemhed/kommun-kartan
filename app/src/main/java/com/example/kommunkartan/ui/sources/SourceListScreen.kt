@@ -41,7 +41,7 @@ fun SourceListScreen(
                     modifier = Modifier.padding(Spacing.Large),
                     verticalArrangement = Arrangement.spacedBy(Spacing.Small)
                 ) {
-                    Text("Källa", style = MaterialTheme.typography.titleMedium)
+                    Text(source.displayTitle, style = MaterialTheme.typography.titleMedium)
                 }
             }
         }

@@ -26,9 +26,13 @@ class MunicipalSourceRepository(val sources: List<MunicipalSource>) {
                 val entry = records.getJSONObject(index)
                 MunicipalSource(
                     id = entry.getString("id"),
-                    municipalityCode = MunicipalityCode(entry.getString("municipalityCode"))
+                    municipalityCode = MunicipalityCode(entry.getString("municipalityCode")),
+                    title = entry.optionalText("title")
                 )
             })
         }
     }
 }
+
+internal fun JSONObject.optionalText(key: String): String? =
+    if (isNull(key)) null else optString(key).trim().takeIf { it.isNotEmpty() }
