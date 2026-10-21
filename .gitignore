@@ -16,3 +16,11 @@ local.properties
 
 # Read-only web design reference; it has its own Git history.
 /reference-mockup/
+
+# Local Gemini test folder
+/gemini-test
+
+# Secrets
+.env
+.env.*
+!.env.example
