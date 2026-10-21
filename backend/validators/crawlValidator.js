@@ -40,6 +40,7 @@ export function validateCrawlOptions(input, municipalities, { requireAllMunicipa
   }
   if (input.ocr !== undefined && typeof input.ocr !== 'boolean') throw new ApiError(400, 'ocr must be a boolean.');
   if (input.render !== undefined && typeof input.render !== 'boolean') throw new ApiError(400, 'render must be a boolean.');
+  if (input.incremental !== undefined && typeof input.incremental !== 'boolean') throw new ApiError(400, 'incremental must be a boolean.');
   try { extra.since = parseSince(input.since ?? defaults.since); }
   catch (error) { throw new ApiError(400, error.message); }
   return {
@@ -51,5 +52,6 @@ export function validateCrawlOptions(input, municipalities, { requireAllMunicipa
     ...extra,
     ocr: input.ocr ?? defaults.ocr,
     render: input.render ?? defaults.render,
+    incremental: input.incremental ?? defaults.incremental,
   };
 }

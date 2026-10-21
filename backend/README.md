@@ -24,10 +24,15 @@ Use a **Node** web service (no Docker needed):
 | Health Check Path | `/health` |
 
 The build installs Chromium inside the project directory, which Render keeps
-for runtime; no environment variables are required. Render sets `PORT`.
+for runtime. Render sets `PORT`. Render's filesystem is lost on every deploy or
+restart, so store crawl data in Firestore (see [Firestore storage](#firestore-storage)):
 
-- Attach a persistent disk at `/opt/render/project/src/backend/data`, or crawl
-  results and archived originals are lost on every deploy or restart.
+| Environment variable | Value |
+| --- | --- |
+| `CRAWL_STORAGE` | `firestore` |
+| `FIREBASE_SERVICE_ACCOUNT` | The service account key JSON, pasted as one value |
+| `FIREBASE_PROJECT_ID` | Optional; defaults to `kommunkartan-5d42b` |
+
 - Free instances sleep when idle and stop a running crawl; use a paid instance
   for crawls. Only one browser runs at a time per process to bound memory;
   a 512 MB instance is tight with OCR and rendering, so prefer 1 GB or more.
@@ -36,8 +41,9 @@ for runtime; no environment variables are required. Render sets `PORT`.
   the launch error. Start with `render: false` to skip rendering entirely.
 
 The API listens on `PORT` (default `3000`). Use `npm run dev` for automatic
-restarts. The backend stores JSON and archived originals locally; database and
-AI-model integrations are separate from this collection pipeline.
+restarts. The backend stores JSON and archived originals locally, or in
+Firestore with `CRAWL_STORAGE=firestore`. AI-model integrations are separate
+from this collection pipeline.
 
 ## Backend structure (MVC)
 
@@ -105,6 +111,7 @@ Other CLI options:
 - `--max-depth=10`: maximum link depth within a site; sitemap URLs start at depth 0.
 - `--no-ocr`: disable OCR, with affected PDF pages marked `ocr_disabled`.
 - `--no-render`: disable browser rendering; client-rendered pages are reported as `client_rendered_page`.
+- `--full`: ignore sitemap dates and crawl every page (see [Skipping unchanged pages](#skipping-unchanged-and-irrelevant-pages)).
 - `--max-pages`: legacy alias for the HTML `--limit` budget.
 
 ## How collection works
@@ -155,6 +162,58 @@ This does not fetch underlying datasets or run Dataportal's catalog APIs.
    characters are rendered and OCR'd with Swedish + English Tesseract. The
    original OCR text is retained, including possible recognition mistakes.
    Only one OCR worker runs at a time to bound memory use.
+
+## Skipping unchanged and irrelevant pages
+
+Crawls remember what they saw (`data/crawls/.state/` locally, or Firestore) and
+skip work that cannot produce new AI material:
+
+- **Unchanged pages.** On sites with a large sitemap (100+ URLs), a page whose
+  sitemap `lastmod` is older than the site's last *complete* crawl is skipped.
+  A site cut off by a page limit is not marked complete. AI-looking URLs and
+  pages that matched before are always fetched. Small sites are always crawled
+  in full, since their pages are found by following links.
+- **PDFs already read.** Extracted text is cached by content SHA-256. A PDF with
+  the same bytes is scored from the cache with the current keywords, without
+  parsing or OCR. Incomplete extractions (failed or disabled OCR) are not cached.
+- **Irrelevant sections.** Sign-in and auth pages, intranet, "Mina sidor", meal
+  menus, search results and print views (`skipUrlPatterns` in
+  `config/crawler.js`) are not crawled unless the URL looks AI-related.
+
+Unchanged-page skipping is turned off when the keywords change, at least every
+30 days (`fullCrawlIntervalDays`), and with `--full` or `incremental: false`.
+Source progress shows `incremental`; site progress shows `skippedUnchanged` and
+`skippedByRule`. Records from skipped pages are not copied into the new crawl:
+use the newest full crawl for a complete picture, or combine crawls.
+
+## Firestore storage
+
+With `CRAWL_STORAGE=firestore` the backend writes to Firestore instead of
+`data/`, for hosts without a persistent disk such as Render. It fits the free
+Spark plan; no Cloud Storage is needed.
+
+```text
+crawls/{jobId}                    status, options, progress, counts
+  sources/{sourceId}              progress, sites, errors (last 500), blocked PDFs,
+                                  page count and a sample of 200 crawled URLs
+  results/{id}                    AI matches with cleaned text, keywords, snippets
+  pdfs/{id}                       extracted PDFs (text capped to fit a document)
+crawlState/{sourceId}             incremental state for the next crawl
+pdfCache/{sha256}                 extracted PDF page text
+```
+
+- A source's records are written once, when that source finishes; job progress
+  at most every 10 seconds. A crash loses only the unfinished source.
+- Original HTML/PDF files are not archived: records keep the URL and SHA-256, and
+  the download endpoint returns 404. Full per-page lists are not stored.
+- Text is capped to fit Firestore's 1 MiB document limit and flagged
+  `textTruncated`. Results keep `reviewStatus` for later processing steps.
+
+Setup: create a Firestore database in the Firebase console (project
+`kommunkartan-5d42b`, a European location), then create a service account key
+under *Project settings → Service accounts* and set the variables above. Locally,
+`gcloud auth application-default login` can replace `FIREBASE_SERVICE_ACCOUNT`.
+`firestore.rules` denies all client access; the backend's Admin SDK bypasses it.
 
 ## Client-rendered pages (Playwright)
 
@@ -330,19 +389,23 @@ names and other personal data; choose retention and access rules for your deploy
 The code does not automatically redact people from source material.
 
 Data is Git-ignored and survives local server restarts. Interrupted jobs retain
-partial results and are marked interrupted; they must be started again. A Render
-deployment needs persistent storage for these directories.
+partial results and are marked interrupted; they must be started again. On
+Render, use [Firestore storage](#firestore-storage).
 
 ## Validation and known gaps
 
 ```sh
 npm test
+npm run test:firestore
 npm run verify:ocr
 npm run audit:collection
 npm run verify:coverage -- <job-id>
 ```
 
-`npm test` is offline and uses synthetic websites/documents. `verify:ocr` creates
+`npm test` is offline and uses synthetic websites/documents. `test:firestore`
+runs the Firestore tests against the local emulator (needs Java; downloads the
+emulator on first use). On Windows the emulator's Java process can outlive the
+run; if a later run reports the port as taken, stop that process. `verify:ocr` creates
 synthetic text/scanned PDFs, renders PNGs under `data/verification/`, and runs the
 real OCR engine; first use needs access to language-data downloads. Development
 dependencies are required for this diagnostic command.

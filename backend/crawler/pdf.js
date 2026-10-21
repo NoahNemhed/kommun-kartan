@@ -3,6 +3,25 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { keywordMatches } from './content.js';
 
+// Scores per-page text. Also used for cached extractions, so a PDF parsed or
+// OCR'd once is scored again with the current keywords without re-reading it.
+export function summarizePdf({ pages, pageCount }, keywords) {
+  const fullText = pages.map(({ text }) => text).join('\n\n');
+  const matches = keywordMatches(fullText, keywords);
+  return {
+    text: fullText.slice(0, 1_000_000),
+    textTruncated: fullText.length > 1_000_000,
+    pages,
+    pageCount,
+    pagesTruncated: pageCount > pages.length,
+    ocrPageCount: pages.filter(({ method }) => method === 'ocr').length,
+    extractionComplete: pageCount === pages.length && !pages.some(({ method }) => ['ocr_failed', 'ocr_disabled'].includes(method)),
+    matchedKeywords: matches.map(({ keyword }) => keyword),
+    score: matches.reduce((sum, { count }) => sum + count, 0),
+    snippets: matches.slice(0, 8).map(({ index }) => fullText.slice(Math.max(0, index - 120), index + 240).trim()),
+  };
+}
+
 export function createPdfProcessor({ ocrEnabled = true, recognizeImage, minTextCharacters = 30, maxPages = 500,
   cacheDirectory = fileURLToPath(new URL('../data/ocr/', import.meta.url)), langPath = process.env.OCR_LANG_PATH } = {}) {
   let worker;
@@ -72,20 +91,7 @@ export function createPdfProcessor({ ocrEnabled = true, recognizeImage, minTextC
           }
           pages.push({ pageNumber: page.num, text, method, ...(error ? { error } : {}) });
         }
-        const fullText = pages.map(({ text }) => text).join('\n\n');
-        const matches = keywordMatches(fullText, keywords);
-        return {
-          text: fullText.slice(0, 1_000_000),
-          textTruncated: fullText.length > 1_000_000,
-          pages,
-          pageCount: parsed.total,
-          pagesTruncated: parsed.total > pages.length,
-          ocrPageCount: pages.filter(({ method }) => method === 'ocr').length,
-          extractionComplete: parsed.total === pages.length && !pages.some(({ method }) => ['ocr_failed', 'ocr_disabled'].includes(method)),
-          matchedKeywords: matches.map(({ keyword }) => keyword),
-          score: matches.reduce((sum, { count }) => sum + count, 0),
-          snippets: matches.slice(0, 8).map(({ index }) => fullText.slice(Math.max(0, index - 120), index + 240).trim()),
-        };
+        return summarizePdf({ pages, pageCount: parsed.total }, keywords);
       } finally { await parser.destroy(); }
     },
     async close() {

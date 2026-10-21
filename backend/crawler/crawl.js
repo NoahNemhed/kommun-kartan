@@ -5,14 +5,15 @@ import { documentTypes } from '../config/documents.js';
 import { MunicipalHttpClient } from './http-client.js';
 import { failureDetails, isChallengePage } from './failures.js';
 import { aiLinkScore, decoded, discoverSitemap, isBeforeSince, pdfIdentity, siteKey } from './discovery.js';
-import { createPdfProcessor } from './pdf.js';
+import { createPdfProcessor, summarizePdf } from './pdf.js';
+import { skipUrlPatterns } from '../config/crawler.js';
 import { prepareEmbeddedPage } from './embedded-content.js';
 import { createRenderPolicy, isClientRenderedShell, readableText, renderLaunchContext, withBrowserSlot } from './rendering.js';
 
 export async function crawlMunicipality({ municipality, options, onPage, onDocument = async () => {},
   onPdf = async () => {}, onBlockedPdf = async () => {}, onDuplicatePdf = async () => {},
   onSite = async () => {}, onError, onSkipped, delaySecs = 1, pdfProcessor: suppliedProcessor,
-  launchContext = renderLaunchContext }) {
+  launchContext = renderLaunchContext, previousState = null, pdfCache = null }) {
   const limit = options.maxPagesPerMunicipality ?? options.limit ?? null;
   const fallbackPageCap = options.maxPagesPerSite ?? 2000;
   const since = options.since ?? '2025-01-01';
@@ -23,6 +24,12 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
   const renderEnabled = options.render !== false;
   const isDataportal = municipality.id === 'dataportal' && municipality.type === 'external';
   let renderFailure = null;
+  // Sitemap URLs unchanged since a site's last complete crawl are skipped,
+  // except AI-looking URLs and pages that matched before.
+  const incremental = options.incremental !== false && previousState !== null;
+  const previouslyMatched = new Set((previousState?.matchedUrls ?? [])
+    .map((url) => normalizeCrawlUrl(url, url, municipality.allowedHosts)).filter(Boolean));
+  const isSkippedUrl = (url) => { const { pathname, search } = new URL(url); return skipUrlPatterns.some((pattern) => pattern.test(`${pathname}${search}`)); };
   const client = new MunicipalHttpClient(municipality, { delayMs: delaySecs * 1000 });
   const processor = suppliedProcessor ?? createPdfProcessor({ ocrEnabled: options.ocr !== false });
   const sites = new Map();
@@ -39,13 +46,14 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
   function ensureSite(url) {
     const key = siteKey(url);
     if (!sites.has(key)) sites.set(key, { key, origin: new URL(url).origin, pending: [], status: 'queued',
-      attempts: 0, queuedPages: 0, pagesCrawled: 0, pagesRendered: 0, pdfsRead: 0, sitemapUrls: 0, largeSitemap: false, sitemapLoaded: false,
+      attempts: 0, queuedPages: 0, pagesCrawled: 0, pagesRendered: 0, pdfsRead: 0, skippedByRule: 0, skippedUnchanged: 0, sitemapUrls: 0, largeSitemap: false, sitemapLoaded: false,
       queue: null, renderQueue: null, adds: new Set(), running: false });
     return sites.get(key);
   }
   const pageKey = (url) => `${siteKey(url)}${new URL(url).pathname}${new URL(url).search}`;
   const notify = (site) => onSite({ host: site.key, origin: site.origin, status: site.status,
     pagesAttempted: site.attempts, pagesCrawled: site.pagesCrawled, pagesRendered: site.pagesRendered, pdfsRead: site.pdfsRead,
+    skippedByRule: site.skippedByRule, skippedUnchanged: site.skippedUnchanged,
     sitemapUrls: site.sitemapUrls, largeSitemap: site.largeSitemap,
     sitemapErrors: site.sitemapErrors ?? [], sitemapTruncated: site.sitemapTruncated ?? false,
     pageLimitReached: site.pageLimitReached ?? false });
@@ -75,6 +83,8 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
     const identity = pageKey(url);
     if (seenPages.has(identity) || (key === siteKey(base) && depth > maxDepth)) return;
     const priority = aiLinkScore(url, name, options.keywords) > 0;
+    // Login, intranet and similar sections never hold public AI material.
+    if (!priority && !isNew && isSkippedUrl(url)) { site.skippedByRule += 1; return; }
     if (site.largeSitemap && !fromSitemap && !isNew && !priority) return;
     if (seenPages.size >= 100_000) return;
     const queueCap = limit !== null ? Math.max(3, limit * 3) : site.largeSitemap ? site.sitemapUrls + fallbackPageCap : fallbackPageCap * 5;
@@ -110,6 +120,18 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
       documentSlots += 1;
       await enqueue(ensureSite(document.url), { url: document.url, uniqueKey: document.uniqueKey, userData: document.userData });
     }
+  }
+
+  // A PDF whose bytes were fully read before is scored from cached page text,
+  // without parsing or OCR. Cache failures never fail the crawl.
+  async function extractPdf(body, hash) {
+    const cached = pdfCache ? await pdfCache.get(hash).catch(() => null) : null;
+    if (cached) return { ...summarizePdf(cached, options.keywords), cachedExtraction: true };
+    const extracted = await processor.extract(body, options.keywords);
+    if (pdfCache && extracted.extractionComplete) {
+      await pdfCache.put(hash, { pages: extracted.pages, pageCount: extracted.pageCount }).catch(() => {});
+    }
+    return extracted;
   }
 
   async function reportFailure(request, error) {
@@ -151,7 +173,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
     contentLocks.set(hash, new Promise((resolve) => { unlock = resolve; }));
     try {
       let extracted;
-      try { extracted = await processor.extract(body, options.keywords); }
+      try { extracted = await extractPdf(body, hash); }
       catch (error) {
         await onDocument({ ...source, extractionStatus: 'failed' });
         contentHashes.set(hash, source.finalUrl);
@@ -255,8 +277,12 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
           site.sitemapTruncated = sitemap.truncated;
           const entries = sitemap.entries.map((entry) => ({ ...entry, priority: aiLinkScore(entry.url, '', options.keywords) }))
             .sort((a, b) => b.priority - a.priority);
+          // Only large sitemaps drive discovery on their own, so skipping a page
+          // there cannot hide links to pages found nowhere else.
+          const crawledAt = incremental && site.largeSitemap ? Date.parse(previousState.sites?.[site.key]?.completeCrawlAt) : NaN;
           for (const entry of entries) {
             if (isDocumentUrl(entry.url)) selectDocument(entry.url, site.origin, '', null, false, entry.sitemapUrl);
+            else if (Date.parse(entry.lastmod) < crawledAt && !entry.priority && !previouslyMatched.has(entry.url)) site.skippedUnchanged += 1;
             else await schedulePage(entry.url, site.origin, 0, '', true);
           }
           await flushPriorityDocuments();

@@ -15,7 +15,8 @@ export function buildCoverageReport(job, municipalities) {
       status: collected ? (matches.length ? 'collected' : 'collected_no_ai_matches')
         : progress?.status === 'completed' || progress?.status === 'completed_with_errors' ? 'unverified'
           : progress?.status ?? 'not_requested',
-      pagesCollected: pages.length,
+      // Firestore keeps a sample of page URLs; progress has the full count.
+      pagesCollected: Math.max(pages.length, progress?.pagesCrawled ?? 0),
       aiMatches: matches.length,
       archivedDocuments: documents.length,
       errors: job.errors.filter(({ municipalityId }) => municipalityId === municipality.id),
