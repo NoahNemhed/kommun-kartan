@@ -1,3 +1,4 @@
+import '../config/env.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createCrawlService } from '../services/crawlService.js';
 import { registrySource } from '../crawler/municipalities.js';

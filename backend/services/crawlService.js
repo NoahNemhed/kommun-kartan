@@ -1,16 +1,25 @@
 import { createHash, randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crawlMunicipality } from '../crawler/crawl.js';
 import { defaultKeywords } from '../crawler/content.js';
 import { municipalities as configuredMunicipalities, validateSkaneRegistry } from '../crawler/municipalities.js';
 import { buildCoverageReport } from '../crawler/coverage.js';
 import { ApiError } from '../errors/ApiError.js';
-import { defaults } from '../config/crawler.js';
+import { defaults, fullCrawlIntervalDays } from '../config/crawler.js';
 import { validateCrawlOptions } from '../validators/crawlValidator.js';
 import { createCrawlModel } from '../models/crawlModel.js';
 import { createDocumentModel } from '../models/documentModel.js';
+import { createCrawlStateModel } from '../models/crawlStateModel.js';
+import { connectFirestore } from '../models/firestore/client.js';
+import { createFirestoreCrawlModel } from '../models/firestore/crawlModel.js';
+import { createFirestoreCrawlStateModel } from '../models/firestore/crawlStateModel.js';
+import { createMetadataDocumentModel } from '../models/firestore/documentModel.js';
 import { crawlSummary } from '../views/crawlView.js';
 import { externalSources as configuredExternalSources, recordSourceId, sourceKey, sourceMetadata } from '../config/crawlSources.js';
+
+const hashKeywords = (keywords) => createHash('sha256').update(JSON.stringify([...keywords].sort())).digest('hex');
+const completedStatuses = new Set(['completed', 'completed_with_errors']);
 
 function sourceProgress(source) {
   return {
@@ -27,20 +36,27 @@ export async function createCrawlService({
   externalSources = municipalities === configuredMunicipalities ? configuredExternalSources : [],
   requireAllMunicipalities = municipalities === configuredMunicipalities,
   crawl = crawlMunicipality,
+  // `firestore` keeps crawl data in Firebase, for hosts without a persistent disk.
+  storage = process.env.CRAWL_STORAGE || 'local',
+  firestore = storage === 'firestore' ? connectFirestore() : null,
 } = {}) {
   if (municipalities === configuredMunicipalities) validateSkaneRegistry();
-  const crawlModel = await createCrawlModel({ dataDirectory, municipalities, externalSources });
-  const documentModel = createDocumentModel({ dataDirectory });
+  if (!['local', 'firestore'].includes(storage)) throw new Error(`Unknown CRAWL_STORAGE: ${storage}`);
+  const crawlModel = firestore ? createFirestoreCrawlModel({ db: firestore })
+    : await createCrawlModel({ dataDirectory, municipalities, externalSources });
+  const documentModel = firestore ? createMetadataDocumentModel() : createDocumentModel({ dataDirectory });
+  const stateModel = firestore ? createFirestoreCrawlStateModel({ db: firestore })
+    : createCrawlStateModel({ directory: path.join(dataDirectory, '.state') });
   const save = (job) => crawlModel.save(job);
   let activeJob = null;
 
-  async function readJob(id) {
+  async function readJob(id, options) {
     if (activeJob?.id === id) return activeJob;
-    return crawlModel.findById(id);
+    return crawlModel.findById(id, options);
   }
 
   // Saved results survive a restart. An interrupted job must be started again.
-  for (const id of await crawlModel.listIds()) {
+  for (const id of await (crawlModel.listRunningIds?.() ?? crawlModel.listIds())) {
     const job = await readJob(id);
     if (job.status === 'running') {
       job.status = 'interrupted';
@@ -54,6 +70,31 @@ export async function createCrawlService({
     }
   }
 
+  // Incremental state is used only with the same keywords, and is ignored
+  // once a month so pages with stale sitemap dates are still revisited.
+  async function loadState(sourceId, keywordsHash, incremental) {
+    const stored = await stateModel.getSource(sourceId).catch(() => null);
+    const valid = stored?.keywordsHash === keywordsHash ? stored : null;
+    const fresh = Date.now() - Date.parse(valid?.lastFullCrawlAt) < fullCrawlIntervalDays * 86_400_000;
+    return { valid, previousState: incremental && fresh ? valid : null };
+  }
+
+  async function saveState(job, source, keywordsHash, { valid, previousState }) {
+    const mine = (record) => recordSourceId(record) === source.id;
+    const crawled = new Set(job.pages.filter(mine).map(({ url }) => url));
+    const matched = job.results.filter((record) => mine(record) && record.type !== 'pdf').map(({ url }) => url);
+    const sites = { ...valid?.sites };
+    // Only a site crawled to the end, not cut off by a page limit, can skip
+    // unchanged pages next time.
+    for (const site of job.sites.filter(mine)) if (site.status === 'completed') sites[site.host] = { completeCrawlAt: job.startedAt };
+    await stateModel.saveSource(source.id, {
+      sourceId: source.id, keywordsHash, sites, updatedAt: new Date().toISOString(),
+      lastFullCrawlAt: previousState ? valid.lastFullCrawlAt : job.startedAt,
+      // Pages that matched before are always fetched again.
+      matchedUrls: [...new Set([...matched, ...(valid?.matchedUrls ?? []).filter((url) => !crawled.has(url))])],
+    });
+  }
+
   async function run(job) {
     let finalStatus = 'failed';
     try {
@@ -65,6 +106,9 @@ export async function createCrawlService({
         progress.startedAt = new Date().toISOString();
         job.currentSource = source.id;
         job.currentMunicipality = external ? null : source.id;
+        const keywordsHash = hashKeywords(job.options.keywords);
+        const state = await loadState(source.id, keywordsHash, job.options.incremental !== false);
+        progress.incremental = state.previousState !== null;
         await save(job);
         const recordError = async (error) => {
           job.failedPages += 1;
@@ -85,6 +129,8 @@ export async function createCrawlService({
           await crawl({
             municipality: source,
             options: job.options,
+            previousState: state.previousState,
+            pdfCache: stateModel.pdfCache,
             onDocument: recordDocument,
             async onPdf(pdf) {
               const id = createHash('sha256').update(`${sourceKey(source)}:${pdf.url}`).digest('hex');
@@ -142,6 +188,10 @@ export async function createCrawlService({
           : siteErrors.some(({ code }) => ['blocked', 'challenge', 'robots_unavailable', 'rate_limited'].includes(code)) || progress.robotsSkipped > 0 ? 'blocked'
             : progress.failedPages ? 'failed' : 'empty';
         progress.finishedAt = new Date().toISOString();
+        if (completedStatuses.has(progress.status)) {
+          try { await saveState(job, source, keywordsHash, state); }
+          catch (error) { console.error(`Unable to save crawl state for ${source.id}:`, error); }
+        }
         await save(job);
       }
       finalStatus = job.failedPages ? 'completed_with_errors' : 'completed';
@@ -207,6 +257,10 @@ export async function createCrawlService({
       return response;
     },
     async list() {
+      if (crawlModel.listSummaries) {
+        const summaries = (await crawlModel.listSummaries()).map((job) => (job.id === activeJob?.id ? activeJob : job));
+        return summaries.map(crawlSummary).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+      }
       const jobs = [];
       for (const id of await crawlModel.listIds()) {
         jobs.push(crawlSummary(await readJob(id)));
@@ -214,7 +268,7 @@ export async function createCrawlService({
       return jobs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
     },
     async get(id) {
-      return crawlSummary(await readJob(id));
+      return crawlSummary(await readJob(id, { records: false }));
     },
     async results(id) {
       const job = await readJob(id);

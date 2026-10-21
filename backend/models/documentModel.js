@@ -15,20 +15,17 @@ function documentPaths(dataDirectory, jobId, document) {
   };
 }
 
-async function storeDocument(directory, municipality, source) {
+// Metadata shared by archived and non-archived (Firestore) originals.
+export function documentMetadata(municipality, source) {
   const bytes = Buffer.isBuffer(source.body) ? source.body : Buffer.from(source.body);
   if (!bytes.length || bytes.length > maxDocumentBytes) throw new Error('Document is empty or exceeds 20 MiB.');
   const extension = documentTypes[source.contentType];
   if (!extension) throw new Error(`Unsupported document type: ${source.contentType}`);
   const id = createHash('sha256').update(`${sourceKey(municipality)}:${source.sourceUrl}`).digest('hex');
-  const filename = `${id}${extension}`;
-  await mkdir(directory, { recursive: true });
-  await writeFile(path.join(directory, `${filename}.tmp`), bytes);
-  await rename(path.join(directory, `${filename}.tmp`), path.join(directory, filename));
-  return {
+  return { bytes, metadata: {
     id,
     ...sourceMetadata(municipality),
-    filename,
+    filename: `${id}${extension}`,
     sourceUrl: source.sourceUrl,
     finalUrl: source.finalUrl,
     sourcePageUrl: source.sourcePageUrl ?? null,
@@ -43,7 +40,15 @@ async function storeDocument(directory, municipality, source) {
     sizeBytes: bytes.length,
     sha256: createHash('sha256').update(bytes).digest('hex'),
     reviewStatus: 'unreviewed',
-  };
+  } };
+}
+
+async function storeDocument(directory, municipality, source) {
+  const { bytes, metadata } = documentMetadata(municipality, source);
+  await mkdir(directory, { recursive: true });
+  await writeFile(path.join(directory, `${metadata.filename}.tmp`), bytes);
+  await rename(path.join(directory, `${metadata.filename}.tmp`), path.join(directory, metadata.filename));
+  return metadata;
 }
 
 export function createDocumentModel({ dataDirectory }) {

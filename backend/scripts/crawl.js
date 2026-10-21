@@ -1,3 +1,4 @@
+import '../config/env.js';
 import { parseArgs } from 'node:util';
 import { createCrawlService } from '../services/crawlService.js';
 
@@ -13,6 +14,7 @@ const { values } = parseArgs({ options: {
   concurrency: { type: 'string' },
   'no-ocr': { type: 'boolean' },
   'no-render': { type: 'boolean' },
+  full: { type: 'boolean' },
 } });
 try {
   if (values.municipality !== undefined) {
@@ -29,6 +31,7 @@ try {
   if (values.concurrency) input.maxConcurrentSites = Number(values.concurrency);
   if (values['no-ocr']) input.ocr = false;
   if (values['no-render']) input.render = false;
+  if (values.full) input.incremental = false;
   const job = await service.start(input);
   console.log(`Crawl ${job.id}`);
   let status;
