@@ -4,6 +4,7 @@ import { NonRetryableError } from 'crawlee';
 import robotsParser from 'robots-parser';
 import { maxDocumentBytes } from './documents.js';
 import { httpFailure, retryAfterMillis } from './failures.js';
+import { isMunicipalHost } from './scope.js';
 
 export const botName = 'KommunKartanBot';
 export class CrawlPolicyError extends NonRetryableError {
@@ -26,7 +27,7 @@ export class MunicipalHttpClient {
   checkScope(value) {
     const url = new URL(value);
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password
-      || !this.hosts.includes(url.hostname) || !this.ports.has(url.port)) {
+      || !isMunicipalHost(url.hostname, this.hosts) || !this.ports.has(url.port)) {
       throw new CrawlPolicyError('out_of_scope', `URL outside municipal hosts: ${url.href}`);
     }
     return url;

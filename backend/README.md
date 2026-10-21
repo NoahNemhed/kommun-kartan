@@ -131,9 +131,16 @@ Use real municipal websites and AI/digitalisation landing pages where available.
 Restart the server after changing the configuration. Malmö also starts at its
 [official AI landing page](https://malmo.se/Sa-arbetar-vi-med.../IT-och-digitalisering/AI---artificiell-intelligens.html).
 
-The crawler follows links only on explicitly allowed hosts, starting with the
-configured seed pages. Add specific municipal subdomains to `allowedHosts` and
-`startUrls` when needed. Arbitrary URLs cannot be submitted through the API.
+Starting with the configured seed pages, the crawler automatically follows links
+to each municipal domain and its subdomains, including nested subdomains. For
+example, `malmo.se` includes `pedagog.malmo.se` and `malmodelar.malmo.se`; no
+individual subdomain entries are needed in `allowedHosts`. A configured `www`
+host is treated as an alias of its bare domain. Subdomains are discovered from
+page links and redirects; their names are not guessed. Unrelated domains such
+as `notmalmo.se` or `malmo.se.example.org` are excluded. IP addresses remain
+exact matches and custom ports remain restricted to the configured seed ports.
+This scope applies to HTML, document downloads and redirects. Arbitrary URLs
+cannot be submitted through the API.
 AI-related links discovered on a page are queued first; links from pages without
 AI keywords are also followed. Tracking parameters/fragments are removed and
 duplicate URLs are skipped.
@@ -143,7 +150,9 @@ with a shared HTTP policy for `KommunKartanBot`, one request at a time, at least
 two seconds between requests, a 30-request/minute crawler limit, two retries, and
 a bounded queue. The shared policy covers HTML, robots.txt, binary downloads,
 retries, and redirects, including across bare/`www` host aliases. It honors a
-longer robots.txt `Crawl-delay`. Robots rules are cached per origin for the run.
+longer robots.txt `Crawl-delay`. Robots rules are cached separately per origin for
+the run, so each discovered subdomain gets its own robots.txt check. Request
+pacing is shared across the municipality's domain and subdomains.
 If robots.txt cannot be verified, page access stops for that origin; a 404/410
 robots response is treated as no rules. Disallowed URLs are counted separately.
 Redirect destinations are checked against scope and robots before they are fetched.
