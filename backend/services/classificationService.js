@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { createGeminiClient } from '../classifier/gemini.js';
+import { createGeminiClient, modelKey, QuotaExhaustedError } from '../classifier/gemini.js';
 import { buildPrompt, promptVersion, responseSchema } from '../classifier/prompt.js';
 import { collectRecords, selectSources } from '../classifier/sources.js';
 import { validateClassification } from '../classifier/validate.js';
@@ -58,7 +58,7 @@ export function createClassificationService({
     const result = validateClassification(response, sources, limits);
     const cited = new Set(result.criteria.flatMap(({ evidence }) => evidence.map(({ sourceId }) => sourceId)));
     return {
-      ...base, status: 'classified', ...result,
+      ...base, model: response[modelKey] ?? gemini.model, status: 'classified', ...result,
       sources: sources.filter(({ id }) => cited.has(id)).map(({ id, crawlId, url, title, type, publishedAt, crawledAt, sha256 }) => ({
         id, crawlId, url, title, type, publishedAt, crawledAt, sha256,
         criterionIds: result.criteria.filter(({ evidence }) => evidence.some(({ sourceId }) => sourceId === id)).map(({ id: criterionId }) => criterionId),
@@ -67,25 +67,38 @@ export function createClassificationService({
   }
 
   // Municipalities are classified one at a time. A failure keeps that
-  // municipality's previous classification.
+  // municipality's previous classification. When the daily Gemini quota is
+  // used up the run stops; the rest are `skipped` and can be run later with
+  // `missingOnly`.
   async function run(job, municipalityIds, gemini, onProgress) {
     try {
+      const existing = job.missingOnly ? new Set((await model.list()).map(({ municipalityId }) => municipalityId)) : new Set();
       const { crawlIds, records } = await loadRecords();
       for (const id of municipalityIds) {
         const municipality = municipalities.find((entry) => entry.id === id);
         const progress = job.municipalities.find((entry) => entry.id === id);
+        if (existing.has(id)) {
+          progress.status = 'already_classified';
+          continue;
+        }
+        if (job.quotaExhausted) {
+          progress.status = 'skipped';
+          continue;
+        }
         progress.status = 'running';
         onProgress?.(job, progress);
         try {
           const record = await classifyMunicipality(municipality, records.get(id) ?? [], crawlIds, gemini);
           await model.save(record);
-          Object.assign(progress, { status: record.status, totalScore: record.totalScore, sourcesCited: record.sources.length });
+          Object.assign(progress, { status: record.status, totalScore: record.totalScore, sourcesCited: record.sources.length, model: record.model });
         } catch (error) {
-          Object.assign(progress, { status: 'failed', error: error.message });
+          Object.assign(progress, { status: error instanceof QuotaExhaustedError ? 'skipped' : 'failed', error: error.message });
+          if (error instanceof QuotaExhaustedError) Object.assign(job, { quotaExhausted: true, error: error.message });
         }
         onProgress?.(job, progress);
       }
-      job.status = job.municipalities.some(({ status }) => status === 'failed') ? 'completed_with_errors' : 'completed';
+      job.status = job.quotaExhausted ? 'quota_exhausted'
+        : job.municipalities.some(({ status }) => status === 'failed') ? 'completed_with_errors' : 'completed';
     } catch (error) {
       job.status = 'failed';
       job.error = error.message;
@@ -96,9 +109,9 @@ export function createClassificationService({
 
   function begin(input) {
     if (activeRun) throw new ApiError(409, 'A classification is already running.');
-    const { municipalityIds } = validateClassificationInput(input ?? {}, municipalities);
+    const { municipalityIds, missingOnly } = validateClassificationInput(input ?? {}, municipalities);
     const gemini = geminiClient();
-    const job = { id: randomUUID(), status: 'running', startedAt: new Date().toISOString(), finishedAt: null, model: gemini.model, promptVersion,
+    const job = { id: randomUUID(), status: 'running', startedAt: new Date().toISOString(), finishedAt: null, model: gemini.model, promptVersion, missingOnly,
       municipalities: municipalityIds.map((id) => ({ id, status: 'pending' })) };
     activeRun = job;
     return { job, municipalityIds, gemini };

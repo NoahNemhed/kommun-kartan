@@ -232,6 +232,7 @@ total) by Gemini, from the AI matches the crawler stored.
 ```bash
 npm run classify                                  # all 33 municipalities
 npm run classify -- --municipality malmo --municipality lund
+npm run classify -- --missing                     # only municipalities not yet classified
 npm run export:app                                # write the app's asset files
 ```
 
@@ -265,8 +266,19 @@ npm run export:app                                # write the app's asset files
 `../app/src/main/assets/` (or `--out <dir>`), in the schemas the app reads.
 
 Set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`, default
-`gemini-3.8-flash`) in `backend/.env` or on Render. Rate limits and temporary
-errors (429/500/503) are retried three times with 10, 20 and 30 second pauses.
+`gemini-3.8-flash`) in `backend/.env` or on Render.
+
+**Quota.** The free tier allows about 20 requests per day per model, fewer than
+the 33 municipalities. `GEMINI_MODEL` can list several models, comma-separated
+(for example `gemini-3.8-flash,gemini-3.7-flash,gemini-3.5-flash`); each has its
+own quota, and the next is used when one is used up for the day or stays
+overloaded. Each result records the model that made it. A daily quota error is
+not retried. When every listed model is used up, the run stops with status
+`quota_exhausted` and the remaining municipalities are `skipped`; continue the
+next day with `npm run classify -- --missing` (or `{ "missingOnly": true }`),
+which skips municipalities that already have a classification. Per-minute
+limits and temporary errors (429/500/503) are retried three times, waiting as
+long as Gemini asks or 10, 20 and 30 seconds.
 
 Crawl keywords include open-data terms (`öppna data`, `dataportal`, …) so
 criterion 05 has pages to cite. Changing the keywords makes the next crawl a
@@ -389,7 +401,7 @@ Classification:
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `POST` | `/api/classifications` | Start a run; body `{ "municipalityIds": ["malmo"] }` or `{}` for all. 202, 409 if one is running, 503 without `GEMINI_API_KEY` |
+| `POST` | `/api/classifications` | Start a run; body `{ "municipalityIds": ["malmo"], "missingOnly": true }`, both optional (`{}` is all). 202, 409 if one is running, 503 without `GEMINI_API_KEY` |
 | `GET` | `/api/classifications/run` | Progress of the current or last run |
 | `GET` | `/api/classifications` | Latest classification of every municipality |
 | `GET` | `/api/classifications/:municipalityId` | One municipality's points, evidence and sources |

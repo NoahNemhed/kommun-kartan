@@ -150,3 +150,57 @@ test('the classification API starts a run, reports progress and serves results',
   const invalid = await fetch(`${base}/api/classifications`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keywords: [] }) });
   assert.equal(invalid.status, 400);
 });
+
+const quotaError = (retryDelay, quotaId) => Object.assign(new Error(JSON.stringify({ error: { code: 429, details: [
+  { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId }] },
+  { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay } ] } })), { status: 429 });
+
+test('a used-up daily quota is not retried; the next model in GEMINI_MODEL takes over', async () => {
+  const { createGeminiClient, modelKey, QuotaExhaustedError, quotaDetails } = await import('../classifier/gemini.js');
+  assert.deepEqual(quotaDetails(quotaError('51348s', 'GenerateRequestsPerDayPerProjectPerModel-FreeTier')), { retryAfterSeconds: 51348, daily: true });
+  assert.deepEqual(quotaDetails(quotaError('20s', 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier')), { retryAfterSeconds: 20, daily: false });
+  const calls = [];
+  const answers = { a: [quotaError('51348s', 'GenerateRequestsPerDayPerProjectPerModel-FreeTier')],
+    b: [Object.assign(new Error('overloaded'), { status: 503 }), { text: '{"ok":true}' }] };
+  const ai = { models: { async generateContent({ model }) {
+    calls.push(model);
+    const next = answers[model].shift() ?? answers[model].at(-1) ?? quotaError('40000s', 'PerDay');
+    if (next instanceof Error) throw next;
+    return next;
+  } } };
+  const client = createGeminiClient({ apiKey: 'test', models: ['a', 'b'], retryDelayMs: 1, ai });
+  const response = await client.generateJson('prompt', {});
+  assert.deepEqual(calls, ['a', 'b', 'b'], 'the daily quota error is not retried; a 503 is');
+  assert.equal(response.ok, true);
+  assert.equal(response[modelKey], 'b');
+  assert.equal(client.model, 'b');
+
+  answers.b = [quotaError('30000s', 'GenerateRequestsPerDayPerProjectPerModel-FreeTier')];
+  await assert.rejects(client.generateJson('prompt', {}), (error) => error instanceof QuotaExhaustedError && /Retry in 9 h/.test(error.message));
+  assert.deepEqual(calls.slice(3), ['b'], 'an exhausted model is not called again');
+});
+
+test('a run stops when the quota is used up and continues later with missingOnly', async (t) => {
+  const { QuotaExhaustedError } = await import('../classifier/gemini.js');
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'kommun-classification-quota-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const three = [...municipalities, { id: 'ystad', municipalityCode: '1286', name: 'Ystad' }];
+  const results = three.map(({ id, municipalityCode }) => record(`${id}-ai`, `https://${id}.se/ai`, `${policyText} ${id}`, { municipalityId: id, municipalityCode }));
+  const crawlService = { async list() { return [{ id: 'c', status: 'completed' }]; }, async results() { return { results }; } };
+  let quotaLeft = 1;
+  const gemini = { model: 'fake', async generateJson() {
+    if (quotaLeft-- <= 0) throw new QuotaExhaustedError('Daily Gemini quota used up for fake.', 3600);
+    return { summary: '', criteria: [{ id: '01', points: 15, rationale: 'Riktlinjer.', evidence: [{ source: 'S1', quote: 'Kommunstyrelsen antog den 12 mars 2025 riktlinjer' }] }] };
+  } };
+  const service = createClassificationService({ crawlService, directory, municipalities: three, gemini });
+  const first = await service.classify({});
+  assert.equal(first.status, 'quota_exhausted');
+  assert.deepEqual(first.municipalities.map(({ id, status }) => [id, status]), [['malmo', 'classified'], ['lund', 'skipped'], ['ystad', 'skipped']]);
+  assert.match(first.error, /quota used up/);
+
+  quotaLeft = 5;
+  const second = await service.classify({ missingOnly: true });
+  assert.equal(second.status, 'completed');
+  assert.deepEqual(second.municipalities.map(({ id, status }) => [id, status]), [['malmo', 'already_classified'], ['lund', 'classified'], ['ystad', 'classified']]);
+  await assert.rejects(service.classify({ missingOnly: 'yes' }), { status: 400 });
+});
