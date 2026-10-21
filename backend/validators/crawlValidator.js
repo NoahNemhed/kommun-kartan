@@ -39,6 +39,7 @@ export function validateCrawlOptions(input, municipalities, { requireAllMunicipa
     if (!Number.isInteger(extra[key]) || extra[key] < min || extra[key] > max) throw new ApiError(400, `${key} must be an integer between ${min} and ${max}.`);
   }
   if (input.ocr !== undefined && typeof input.ocr !== 'boolean') throw new ApiError(400, 'ocr must be a boolean.');
+  if (input.render !== undefined && typeof input.render !== 'boolean') throw new ApiError(400, 'render must be a boolean.');
   try { extra.since = parseSince(input.since ?? defaults.since); }
   catch (error) { throw new ApiError(400, error.message); }
   return {
@@ -49,5 +50,6 @@ export function validateCrawlOptions(input, municipalities, { requireAllMunicipa
     maxDocumentsPerMunicipality,
     ...extra,
     ocr: input.ocr ?? defaults.ocr,
+    render: input.render ?? defaults.render,
   };
 }

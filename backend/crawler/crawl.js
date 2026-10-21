@@ -1,5 +1,5 @@
 ﻿import { createHash, randomUUID } from 'node:crypto';
-import { CheerioCrawler, Configuration, NonRetryableError, RequestQueue } from 'crawlee';
+import { CheerioCrawler, Configuration, NonRetryableError, PlaywrightCrawler, RequestQueue } from 'crawlee';
 import { extractArticle, isDocumentUrl, isPdfUrl, normalizeCrawlUrl } from './content.js';
 import { documentTypes } from '../config/documents.js';
 import { MunicipalHttpClient } from './http-client.js';
@@ -7,6 +7,7 @@ import { failureDetails, isChallengePage } from './failures.js';
 import { aiLinkScore, decoded, discoverSitemap, isBeforeSince, pdfIdentity, siteKey } from './discovery.js';
 import { createPdfProcessor } from './pdf.js';
 import { prepareEmbeddedPage } from './embedded-content.js';
+import { createRenderPolicy, isClientRenderedShell, readableText, renderLaunchContext } from './rendering.js';
 
 export async function crawlMunicipality({ municipality, options, onPage, onDocument = async () => {},
   onPdf = async () => {}, onBlockedPdf = async () => {}, onDuplicatePdf = async () => {},
@@ -18,6 +19,8 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
   const concurrency = options.maxConcurrentSites ?? 4;
   const maxDocuments = options.maxDocumentsPerMunicipality ?? 1000;
   const maxPdfsOnAiPage = options.maxPdfsPerAiPage ?? 5;
+  const renderEnabled = options.render !== false;
+  const isDataportal = municipality.id === 'dataportal' && municipality.type === 'external';
   const client = new MunicipalHttpClient(municipality, { delayMs: delaySecs * 1000 });
   const processor = suppliedProcessor ?? createPdfProcessor({ ocrEnabled: options.ocr !== false });
   const sites = new Map();
@@ -34,13 +37,13 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
   function ensureSite(url) {
     const key = siteKey(url);
     if (!sites.has(key)) sites.set(key, { key, origin: new URL(url).origin, pending: [], status: 'queued',
-      attempts: 0, queuedPages: 0, pagesCrawled: 0, pdfsRead: 0, sitemapUrls: 0, largeSitemap: false, sitemapLoaded: false,
-      queue: null, adds: new Set(), running: false });
+      attempts: 0, queuedPages: 0, pagesCrawled: 0, pagesRendered: 0, pdfsRead: 0, sitemapUrls: 0, largeSitemap: false, sitemapLoaded: false,
+      queue: null, renderQueue: null, adds: new Set(), running: false });
     return sites.get(key);
   }
   const pageKey = (url) => `${siteKey(url)}${new URL(url).pathname}${new URL(url).search}`;
   const notify = (site) => onSite({ host: site.key, origin: site.origin, status: site.status,
-    pagesAttempted: site.attempts, pagesCrawled: site.pagesCrawled, pdfsRead: site.pdfsRead,
+    pagesAttempted: site.attempts, pagesCrawled: site.pagesCrawled, pagesRendered: site.pagesRendered, pdfsRead: site.pdfsRead,
     sitemapUrls: site.sitemapUrls, largeSitemap: site.largeSitemap,
     sitemapErrors: site.sitemapErrors ?? [], sitemapTruncated: site.sitemapTruncated ?? false,
     pageLimitReached: site.pageLimitReached ?? false });
@@ -164,6 +167,76 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
     } finally { contentLocks.delete(hash); unlock(); }
   }
 
+  // Shared by server HTML (Cheerio) and browser-rendered pages (Playwright).
+  async function processPage(site, { $, request, url, body, contentType, statusCode, extraction }) {
+    const article = extractArticle($, options.keywords);
+    site.pagesCrawled += 1;
+    await onPage(article ? { ...article, ...extraction, type: 'html', url, crawledAt: new Date().toISOString() } : null,
+      article ? { body, contentType, sourceUrl: request.url, finalUrl: url, title: article.title, publishedAt: article.publishedAt } : null,
+      { url, ...extraction, title: $('title').text().trim(), statusCode, crawledAt: new Date().toISOString(), contentType, sizeBytes: Buffer.byteLength(body) });
+    const links = $('a[href]').toArray().map((element) => {
+      const link = $(element);
+      return { url: link.attr('href'), name: link.attr('download') || link.attr('aria-label') || link.attr('title') || link.text().trim() };
+    });
+    let genericPdfs = 0;
+    const pagePdfIdentities = new Set();
+    for (const link of links) {
+      const next = normalizeCrawlUrl(link.url, url, municipality.allowedHosts, true);
+      if (!next) continue;
+      if (isDocumentUrl(next)) {
+        // A neutral PDF isn't selected for reading, but its subdomain
+        // still gets discovered and can expose relevant pages elsewhere.
+        if (!sites.has(siteKey(next))) await schedulePage(new URL('/', next).href, url, 0);
+        const direct = aiLinkScore(next, link.name, options.keywords) > 0;
+        const pdfKey = pdfIdentity(next);
+        if (!direct && isPdfUrl(next) && !pagePdfIdentities.has(pdfKey)) {
+          pagePdfIdentities.add(pdfKey);
+          genericPdfs += 1;
+        }
+        selectDocument(next, url, link.name, article, !isPdfUrl(next) || genericPdfs <= maxPdfsOnAiPage);
+      } else {
+        await schedulePage(next, url, siteKey(next) === siteKey(url) ? request.userData.depth + 1 : 0, link.name);
+      }
+    }
+    await flushPriorityDocuments();
+    await notify(site);
+  }
+
+  // A fresh crawler per render pass: each run() tears down its browser pool.
+  function createRenderer(site, config) {
+    const policy = createRenderPolicy(client);
+    return new PlaywrightCrawler({
+      requestQueue: site.renderQueue, maxConcurrency: 1, maxRequestRetries: 2,
+      useSessionPool: false, navigationTimeoutSecs: 60, requestHandlerTimeoutSecs: 120,
+      respectRobotsTxtFile: false, launchContext: renderLaunchContext,
+      browserPoolOptions: { useFingerprints: false },
+      preNavigationHooks: [async ({ page }) => {
+        await page.setExtraHTTPHeaders({ 'accept-language': 'sv-SE,sv;q=0.9,en;q=0.7' });
+        await page.route('**/*', (route) => policy.route(route));
+      }],
+      async requestHandler({ page, request, response, parseWithCheerio }) {
+        // Wait for client-side data requests; a page that keeps polling still renders.
+        await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
+        const url = normalizeCrawlUrl(page.url(), request.url, municipality.allowedHosts) ?? request.url;
+        const $ = await parseWithCheerio();
+        if (isChallengePage($)) {
+          const error = new NonRetryableError('Bot challenge detected; no bypass attempted.');
+          error.code = 'challenge';
+          await reportFailure(request, error);
+          return;
+        }
+        if (!readableText($)) {
+          await onError({ url, code: 'empty_source_content', message: 'Page had no readable content after browser rendering.',
+            blockedRequests: policy.blockedRequests });
+        }
+        site.pagesRendered += 1;
+        await processPage(site, { $, request, url, body: await page.content(), contentType: 'text/html',
+          statusCode: response?.status() ?? null, extraction: { extractionMethod: 'browser_rendered' } });
+      },
+      failedRequestHandler: async ({ request }, error) => reportFailure(request, error),
+    }, config);
+  }
+
   async function runSite(site) {
     site.running = true;
     site.status = 'running';
@@ -188,6 +261,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
         } catch (error) { site.sitemapErrors = [{ url: site.origin, code: error.code, message: error.message }]; }
       }
       site.queue = await RequestQueue.open(randomUUID(), { config });
+      site.renderQueue = await RequestQueue.open(randomUUID(), { config });
       const initial = site.pending.splice(0).sort((a, b) => b.userData.priority - a.userData.priority);
       await site.queue.addRequests(initial);
       const crawler = new CheerioCrawler({
@@ -223,51 +297,30 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
           if (visitedPages.has(identity)) return;
           visitedPages.add(identity);
           const embedded = prepareEmbeddedPage($, municipality);
-          const readable = ($('body').length ? $('body') : $.root()).clone();
-          readable.find('script,style,noscript').remove();
-          if (municipality.id === 'dataportal' && municipality.type === 'external'
-            && !readable.text().trim()) {
+          if (!embedded && isClientRenderedShell($)) {
+            if (renderEnabled) {
+              // Render client-side apps in a browser; the HTML attempt is already counted.
+              await site.renderQueue.addRequest({ url, uniqueKey: `render:${identity}`,
+                userData: { ...request.userData, kind: 'render', reserved: true } });
+              return;
+            }
+            await onError({ url, code: 'client_rendered_page', message: 'Page content requires JavaScript and rendering is disabled.' });
+          } else if (isDataportal && !readableText($)) {
             await onError({ url, code: 'empty_source_content', message: 'Dataportal returned no readable HTML or embedded page content.' });
           }
-          const extraction = embedded ? { extractionMethod: 'embedded_json' } : {};
-          const article = extractArticle($, options.keywords);
-          site.pagesCrawled += 1;
-          await onPage(article ? { ...article, ...extraction, type: 'html', url, crawledAt: new Date().toISOString() } : null,
-            article ? { body, contentType: contentType.type, sourceUrl: request.url, finalUrl: url, title: article.title, publishedAt: article.publishedAt } : null,
-            { url, ...extraction, title: $('title').text().trim(), statusCode: response.statusCode, crawledAt: new Date().toISOString(), contentType: contentType.type, sizeBytes: Buffer.byteLength(body) });
-          const links = $('a[href]').toArray().map((element) => {
-            const link = $(element);
-            return { url: link.attr('href'), name: link.attr('download') || link.attr('aria-label') || link.attr('title') || link.text().trim() };
-          });
-          let genericPdfs = 0;
-          const pagePdfIdentities = new Set();
-          for (const link of links) {
-            const next = normalizeCrawlUrl(link.url, url, municipality.allowedHosts, true);
-            if (!next) continue;
-            if (isDocumentUrl(next)) {
-              // A neutral PDF isn't selected for reading, but its subdomain
-              // still gets discovered and can expose relevant pages elsewhere.
-              if (!sites.has(siteKey(next))) await schedulePage(new URL('/', next).href, url, 0);
-              const direct = aiLinkScore(next, link.name, options.keywords) > 0;
-              const pdfKey = pdfIdentity(next);
-              if (!direct && isPdfUrl(next) && !pagePdfIdentities.has(pdfKey)) {
-                pagePdfIdentities.add(pdfKey);
-                genericPdfs += 1;
-              }
-              selectDocument(next, url, link.name, article, !isPdfUrl(next) || genericPdfs <= maxPdfsOnAiPage);
-            } else {
-              await schedulePage(next, url, siteKey(next) === siteKey(url) ? request.userData.depth + 1 : 0, link.name);
-            }
-          }
-          await flushPriorityDocuments();
-          await notify(site);
+          await processPage(site, { $, request, url, body, contentType: contentType.type, statusCode: response.statusCode,
+            extraction: embedded ? { extractionMethod: 'embedded_json' } : {} });
         },
         failedRequestHandler: async ({ request }, error) => reportFailure(request, error),
       }, config);
       do {
         await crawler.run();
         await Promise.all([...site.adds]);
-      } while (!await site.queue.isFinished());
+        if (!await site.renderQueue.isFinished()) {
+          await createRenderer(site, config).run();
+          await Promise.all([...site.adds]);
+        }
+      } while (!await site.queue.isFinished() || !await site.renderQueue.isFinished());
       site.status = site.pending.length ? 'queued' : site.pageLimitReached ? 'limited' : 'completed';
     } catch (error) {
       site.status = 'failed';
@@ -275,6 +328,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
     } finally {
       site.running = false;
       site.queue = null;
+      site.renderQueue = null;
       await config.getEventManager().close();
       await notify(site);
     }
