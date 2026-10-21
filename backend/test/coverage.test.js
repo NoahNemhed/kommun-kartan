@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildCoverageReport } from '../crawler/coverage.js';
 import { municipalities } from '../crawler/municipalities.js';
-import { createCrawlService } from '../crawler/service.js';
+import { createCrawlService } from '../services/crawlService.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';

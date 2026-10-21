@@ -1,4 +1,4 @@
-import { createCrawlService } from '../crawler/service.js';
+import { createCrawlService } from '../services/crawlService.js';
 
 try {
   const service = await createCrawlService();

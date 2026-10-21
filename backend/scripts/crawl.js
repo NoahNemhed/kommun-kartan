@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { createCrawlService } from '../crawler/service.js';
+import { createCrawlService } from '../services/crawlService.js';
 
 // Uses exactly the same persisted pipeline as POST /api/crawls.
 const { values } = parseArgs({ options: {

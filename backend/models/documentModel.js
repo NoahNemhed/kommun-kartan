@@ -1,25 +1,10 @@
 import { createHash } from 'node:crypto';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { documentTypes, maxDocumentBytes } from '../config/documents.js';
+import { ApiError } from '../errors/ApiError.js';
 
-export const documentTypes = {
-  'text/html': '.html',
-  'application/xhtml+xml': '.html',
-  'application/pdf': '.pdf',
-  'application/msword': '.doc',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
-  'application/vnd.ms-excel': '.xls',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
-  'application/vnd.ms-powerpoint': '.ppt',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
-  'application/vnd.oasis.opendocument.text': '.odt',
-  'application/vnd.oasis.opendocument.spreadsheet': '.ods',
-  'application/vnd.oasis.opendocument.presentation': '.odp',
-  'application/rtf': '.rtf',
-};
-export const maxDocumentBytes = 20 * 1024 * 1024;
-
-export async function storeDocument(directory, municipality, source) {
+async function storeDocument(directory, municipality, source) {
   const bytes = Buffer.isBuffer(source.body) ? source.body : Buffer.from(source.body);
   if (!bytes.length || bytes.length > maxDocumentBytes) throw new Error('Document is empty or exceeds 20 MiB.');
   const extension = documentTypes[source.contentType];
@@ -49,5 +34,18 @@ export async function storeDocument(directory, municipality, source) {
     sizeBytes: bytes.length,
     sha256: createHash('sha256').update(bytes).digest('hex'),
     reviewStatus: 'unreviewed',
+  };
+}
+
+export function createDocumentModel({ dataDirectory }) {
+  return {
+    store(jobId, municipality, source) {
+      return storeDocument(path.join(dataDirectory, jobId, 'documents'), municipality, source);
+    },
+    findFile(job, documentId) {
+      const document = (job.documents ?? []).find((entry) => entry.id === documentId);
+      if (!document || !/^[a-f0-9]{64}\.[a-z0-9]+$/.test(document.filename)) throw new ApiError(404, 'Document not found.');
+      return { filename: path.join(dataDirectory, job.id, 'documents', document.filename), document };
+    },
   };
 }

@@ -1,75 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import path from 'node:path';
-import { crawlMunicipality } from './crawl.js';
-import { defaultKeywords } from './content.js';
-import { municipalities as configuredMunicipalities, validateSkaneRegistry } from './municipalities.js';
-import { storeDocument } from './documents.js';
-import { buildCoverageReport } from './coverage.js';
-import { parseSince } from './discovery.js';
-
-export class ApiError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
-const defaults = { maxPagesPerMunicipality: null, maxPagesPerSite: 2000, maxDepth: 10,
-  maxDocumentsPerMunicipality: 1000, maxConcurrentSites: 4, maxPdfsPerAiPage: 5, since: '2025-01-01', ocr: true };
-const jobIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-
-export function validateCrawlOptions(input, municipalities) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ApiError(400, 'Expected a JSON object.');
-  const allowedFields = ['municipalityIds', 'keywords', ...Object.keys(defaults), 'limit'];
-  if (Object.keys(input).some((key) => !allowedFields.includes(key))) throw new ApiError(400, `Allowed fields: ${allowedFields.join(', ')}.`);
-  const municipalityIds = input.municipalityIds ?? municipalities.map(({ id }) => id);
-  if (!Array.isArray(municipalityIds) || !municipalityIds.length
-    || municipalityIds.some((id) => !municipalities.some((municipality) => municipality.id === id))) {
-    throw new ApiError(400, 'municipalityIds must be a non-empty array of configured municipality IDs.');
-  }
-  const keywords = input.keywords ?? defaultKeywords;
-  if (!Array.isArray(keywords) || !keywords.length || keywords.length > 50
-    || keywords.some((keyword) => typeof keyword !== 'string' || !keyword.trim() || keyword.length > 80)) {
-    throw new ApiError(400, 'keywords must contain 1–50 non-empty strings, each at most 80 characters.');
-  }
-  if (input.limit !== undefined && input.maxPagesPerMunicipality !== undefined && input.limit !== input.maxPagesPerMunicipality) {
-    throw new ApiError(400, 'limit and maxPagesPerMunicipality must agree when both are provided.');
-  }
-  const maxPagesPerMunicipality = input.limit ?? input.maxPagesPerMunicipality ?? defaults.maxPagesPerMunicipality;
-  const maxDepth = input.maxDepth ?? defaults.maxDepth;
-  const maxDocumentsPerMunicipality = input.maxDocumentsPerMunicipality ?? defaults.maxDocumentsPerMunicipality;
-  if (!Number.isInteger(maxDocumentsPerMunicipality) || maxDocumentsPerMunicipality < 0 || maxDocumentsPerMunicipality > 10000) {
-    throw new ApiError(400, 'maxDocumentsPerMunicipality must be an integer between 0 and 10000.');
-  }
-  if (maxPagesPerMunicipality !== null && (!Number.isInteger(maxPagesPerMunicipality) || maxPagesPerMunicipality < 1 || maxPagesPerMunicipality > 100000)) {
-    throw new ApiError(400, 'maxPagesPerMunicipality/limit must be null or an integer between 1 and 100000.');
-  }
-  if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 10) throw new ApiError(400, 'maxDepth must be an integer between 0 and 10.');
-  const extra = {};
-  for (const [key, min, max] of [['maxPagesPerSite', 1, 2000], ['maxConcurrentSites', 1, 16], ['maxPdfsPerAiPage', 0, 5]]) {
-    extra[key] = input[key] ?? defaults[key];
-    if (!Number.isInteger(extra[key]) || extra[key] < min || extra[key] > max) throw new ApiError(400, `${key} must be an integer between ${min} and ${max}.`);
-  }
-  if (input.ocr !== undefined && typeof input.ocr !== 'boolean') throw new ApiError(400, 'ocr must be a boolean.');
-  try { extra.since = parseSince(input.since ?? defaults.since); }
-  catch (error) { throw new ApiError(400, error.message); }
-  return {
-    municipalityIds: [...new Set(municipalityIds)],
-    keywords: [...new Set(keywords.map((keyword) => keyword.normalize('NFC').trim()))],
-    maxPagesPerMunicipality,
-    maxDepth,
-    maxDocumentsPerMunicipality,
-    ...extra,
-    ocr: input.ocr ?? defaults.ocr,
-  };
-}
-
-function summary(job) {
-  const { results, documents, pages, pdfs, ...rest } = job;
-  return { ...rest, resultCount: results.length, documentCount: documents?.length ?? 0, pdfCount: pdfs?.length ?? 0 };
-}
+import { crawlMunicipality } from '../crawler/crawl.js';
+import { defaultKeywords } from '../crawler/content.js';
+import { municipalities as configuredMunicipalities, validateSkaneRegistry } from '../crawler/municipalities.js';
+import { buildCoverageReport } from '../crawler/coverage.js';
+import { ApiError } from '../errors/ApiError.js';
+import { defaults } from '../config/crawler.js';
+import { validateCrawlOptions } from '../validators/crawlValidator.js';
+import { createCrawlModel } from '../models/crawlModel.js';
+import { createDocumentModel } from '../models/documentModel.js';
+import { crawlSummary } from '../views/crawlView.js';
 
 export async function createCrawlService({
   dataDirectory = fileURLToPath(new URL('../data/crawls/', import.meta.url)),
@@ -77,35 +17,18 @@ export async function createCrawlService({
   crawl = crawlMunicipality,
 } = {}) {
   if (municipalities === configuredMunicipalities) validateSkaneRegistry();
-  await mkdir(dataDirectory, { recursive: true });
+  const crawlModel = await createCrawlModel({ dataDirectory });
+  const documentModel = createDocumentModel({ dataDirectory });
+  const save = (job) => crawlModel.save(job);
   let activeJob = null;
-  let writes = Promise.resolve();
-
-  function save(job) {
-    const json = JSON.stringify(job, null, 2);
-    const filename = path.join(dataDirectory, `${job.id}.json`);
-    writes = writes.catch(() => {}).then(async () => {
-      await writeFile(`${filename}.tmp`, json, 'utf8');
-      await rename(`${filename}.tmp`, filename);
-    });
-    return writes;
-  }
 
   async function readJob(id) {
-    if (!jobIdPattern.test(id)) throw new ApiError(404, 'Crawl not found.');
     if (activeJob?.id === id) return activeJob;
-    try {
-      return JSON.parse(await readFile(path.join(dataDirectory, `${id}.json`), 'utf8'));
-    } catch (error) {
-      if (error.code === 'ENOENT') throw new ApiError(404, 'Crawl not found.');
-      throw error;
-    }
+    return crawlModel.findById(id);
   }
 
   // Saved results survive a restart. An interrupted job must be started again.
-  for (const filename of await readdir(dataDirectory)) {
-    const id = filename.replace(/\.json$/, '');
-    if (!filename.endsWith('.json') || !jobIdPattern.test(id)) continue;
+  for (const id of await crawlModel.listIds()) {
     const job = await readJob(id);
     if (job.status === 'running') {
       job.status = 'interrupted';
@@ -133,7 +56,7 @@ export async function createCrawlService({
           await save(job);
         };
         const recordDocument = async (source) => {
-          const document = await storeDocument(path.join(dataDirectory, job.id, 'documents'), municipality, source);
+          const document = await documentModel.store(job.id, municipality, source);
           if (!job.documents.some(({ id }) => id === document.id)) {
             job.documents.push(document);
             progress.documentCount += 1;
@@ -272,20 +195,19 @@ export async function createCrawlService({
         activeJob = null;
         throw error;
       }
-      const response = summary(job);
+      const response = crawlSummary(job);
       setImmediate(() => { run(job).catch((error) => console.error('Unable to save crawl:', error)); });
       return response;
     },
     async list() {
       const jobs = [];
-      for (const filename of await readdir(dataDirectory)) {
-        const id = filename.replace(/\.json$/, '');
-        if (filename.endsWith('.json') && jobIdPattern.test(id)) jobs.push(summary(await readJob(id)));
+      for (const id of await crawlModel.listIds()) {
+        jobs.push(crawlSummary(await readJob(id)));
       }
       return jobs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
     },
     async get(id) {
-      return summary(await readJob(id));
+      return crawlSummary(await readJob(id));
     },
     async results(id) {
       const job = await readJob(id);
@@ -297,9 +219,7 @@ export async function createCrawlService({
     },
     async documentFile(id, documentId) {
       const job = await readJob(id);
-      const document = (job.documents ?? []).find((entry) => entry.id === documentId);
-      if (!document || !/^[a-f0-9]{64}\.[a-z0-9]+$/.test(document.filename)) throw new ApiError(404, 'Document not found.');
-      return { filename: path.join(dataDirectory, id, 'documents', document.filename), document };
+      return documentModel.findFile(job, documentId);
     },
     async coverage(id) {
       return buildCoverageReport(await readJob(id), municipalities);

@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises';
-import { createCrawlService } from '../crawler/service.js';
+import { createCrawlService } from '../services/crawlService.js';
 import { registrySource } from '../crawler/municipalities.js';
 
 // Small real-site audit, deliberately separate from the offline test suite.

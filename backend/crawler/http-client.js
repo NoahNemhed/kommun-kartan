@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { NonRetryableError } from 'crawlee';
 import robotsParser from 'robots-parser';
-import { maxDocumentBytes } from './documents.js';
+import { maxDocumentBytes } from '../config/documents.js';
 import { httpFailure, retryAfterMillis } from './failures.js';
 import { isMunicipalHost } from './scope.js';
 // www and its bare hostname share a pacing budget.
