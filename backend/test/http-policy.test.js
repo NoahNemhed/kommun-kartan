@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { MunicipalHttpClient } from '../crawler/http-client.js';
+import { httpFailure, retryAfterMillis } from '../crawler/failures.js';
 
 async function fixture(t, handler) {
   const server = createServer(handler);
@@ -59,4 +60,28 @@ test('out-of-scope and robots-disallowed redirects are rejected before access', 
   await assert.rejects(client.sendRequest({ url: `${baseUrl}/offsite` }), { code: 'out_of_scope' });
   await assert.rejects(client.sendRequest({ url: `${baseUrl}/redirect` }), { code: 'robots_disallowed' });
   assert.ok(!accesses.includes('/private'));
+});
+
+test('retry-after supports seconds and HTTP dates; only transient HTTP errors retry', () => {
+  assert.equal(retryAfterMillis('5'), 5000);
+  assert.equal(retryAfterMillis('Wed, 21 Oct 2026 12:00:10 GMT', Date.parse('2026-10-21T12:00:00Z')), 10000);
+  assert.equal(retryAfterMillis('invalid'), 0);
+  assert.equal(httpFailure(403, '/').retryable, false);
+  assert.equal(httpFailure(404, '/').retryable, false);
+  assert.equal(httpFailure(503, '/').retryable, true);
+  assert.equal(httpFailure(429, '/').code, 'rate_limited');
+});
+
+test('HTTP 429 cooldown is honored before the next request', async (t) => {
+  const times = [];
+  const { baseUrl, municipality } = await fixture(t, (req, res) => {
+    if (req.url === '/robots.txt') return res.end('User-agent: *\nAllow: /\n');
+    times.push(Date.now());
+    if (times.length === 1) { res.writeHead(429, { 'retry-after': '2.1' }); return res.end(); }
+    res.end('recovered');
+  });
+  const client = new MunicipalHttpClient(municipality, { delayMs: 0 });
+  await assert.rejects(client.sendRequest({ url: baseUrl }), { code: 'rate_limited', statusCode: 429 });
+  assert.equal((await client.sendRequest({ url: baseUrl })).body, 'recovered');
+  assert.ok(times[1] - times[0] >= 2050);
 });

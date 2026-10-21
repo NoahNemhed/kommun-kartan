@@ -108,7 +108,7 @@ export async function createCrawlService({
         const recordError = async (error) => {
           job.failedPages += 1;
           progress.failedPages += 1;
-          job.errors.push({ municipalityId: municipality.id, ...error });
+          job.errors.push({ municipalityId: municipality.id, code: 'crawl_error', recordedAt: new Date().toISOString(), ...error });
           await save(job);
         };
         const recordDocument = async (source) => {
@@ -155,7 +155,10 @@ export async function createCrawlService({
         } catch (error) {
           await recordError({ url: municipality.startUrls[0], message: error.message });
         }
-        progress.status = progress.failedPages ? 'completed_with_errors' : 'completed';
+        const siteErrors = job.errors.filter(({ municipalityId }) => municipalityId === municipality.id);
+        progress.status = progress.pagesCrawled > 0 ? (progress.failedPages ? 'completed_with_errors' : 'completed')
+          : siteErrors.some(({ code }) => ['blocked', 'challenge', 'robots_unavailable', 'rate_limited'].includes(code)) || progress.robotsSkipped > 0 ? 'blocked'
+            : progress.failedPages ? 'failed' : 'empty';
         progress.finishedAt = new Date().toISOString();
         await save(job);
       }

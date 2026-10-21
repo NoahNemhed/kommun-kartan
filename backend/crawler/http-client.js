@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { NonRetryableError } from 'crawlee';
 import robotsParser from 'robots-parser';
 import { maxDocumentBytes } from './documents.js';
+import { httpFailure, retryAfterMillis } from './failures.js';
 
 export const botName = 'KommunKartanBot';
 export class CrawlPolicyError extends NonRetryableError {
@@ -19,6 +20,7 @@ export class MunicipalHttpClient {
     this.nextRequestAt = 0;
     this.lastRequestAt = 0;
     this.robots = new Map();
+    this.consecutiveFailures = 0;
   }
 
   checkScope(value) {
@@ -99,11 +101,33 @@ export class MunicipalHttpClient {
     const redirectUrls = [];
     for (let redirects = 0; redirects <= 5; redirects += 1) {
       await this.throttle(signal);
-      const response = await fetch(url, {
-        redirect: 'manual', signal,
-        headers: { 'user-agent': `${botName}/1.0`, 'accept-language': 'sv-SE,sv;q=0.9,en;q=0.7' },
-      });
+      let response;
+      try {
+        response = await fetch(url, {
+          redirect: 'manual', signal,
+          headers: { 'user-agent': `${botName}/1.0`, 'accept-language': 'sv-SE,sv;q=0.9,en;q=0.7' },
+        });
+      } catch (error) {
+        this.consecutiveFailures += 1;
+        this.nextRequestAt = Math.max(this.nextRequestAt, Date.now() + 1000 * 2 ** this.consecutiveFailures);
+        const failure = new Error(error.message, { cause: error });
+        failure.code = error.name?.includes('Timeout') ? 'timeout' : 'network_error';
+        throw failure;
+      }
       const headers = Object.fromEntries(response.headers);
+      if (response.status >= 400) {
+        await response.body?.cancel();
+        const retryAfter = response.headers.get('retry-after');
+        const failure = httpFailure(response.status, url.href, retryAfter);
+        if (failure.retryable) {
+          this.consecutiveFailures += 1;
+          this.nextRequestAt = Math.max(this.nextRequestAt, Date.now() + Math.max(
+            retryAfterMillis(retryAfter), 1000 * 2 ** Math.min(this.consecutiveFailures, 6),
+          ));
+        }
+        throw failure;
+      }
+      this.consecutiveFailures = 0;
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         await response.body?.cancel();
         const location = response.headers.get('location');

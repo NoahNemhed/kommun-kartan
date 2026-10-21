@@ -3,13 +3,14 @@ import { CheerioCrawler, Configuration, HttpCrawler } from 'crawlee';
 import { extractArticle, isDocumentUrl, keywordMatches, normalizeCrawlUrl } from './content.js';
 import { documentTypes, maxDocumentBytes } from './documents.js';
 import { MunicipalHttpClient } from './http-client.js';
+import { failureDetails, isChallengePage } from './failures.js';
 
 export async function crawlMunicipality({ municipality, options, onPage, onDocument = async () => {}, onError, onSkipped, delaySecs = 2 }) {
   const documentRequests = new Map();
   const httpClient = new MunicipalHttpClient(municipality, { delayMs: delaySecs * 1000 });
   const reportFailure = async (request, error) => {
     if (error.code === 'robots_disallowed') await onSkipped(request.url);
-    else await onError({ url: request.url, code: error.code, message: error.message });
+    else await onError(failureDetails(error, request));
   };
   const queuedUrls = new Set();
   const visitedUrls = new Set();
@@ -31,7 +32,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
     maxConcurrency: 1,
     maxRequestsPerMinute: delaySecs ? 30 : 10_000,
     httpClient,
-    maxRequestRetries: 1,
+    maxRequestRetries: 2,
     useSessionPool: false,
     navigationTimeoutSecs: 30,
     requestHandlerTimeoutSecs: 60,
@@ -54,6 +55,11 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
         return;
       }
       if (!$ || !['text/html', 'application/xhtml+xml'].includes(contentType.type) || visitedUrls.has(url)) return;
+      if (isChallengePage($)) {
+        await onError({ url, code: 'challenge', statusCode: response.statusCode, attempts: request.retryCount + 1,
+          message: 'Bot challenge page detected; no bypass attempted.', recordedAt: new Date().toISOString() });
+        return;
+      }
       visitedUrls.add(url);
 
       const article = extractArticle($, options.keywords);
@@ -118,7 +124,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
       maxRequestsPerCrawl: options.maxDocumentsPerMunicipality,
       httpClient,
       maxRequestsPerMinute: delaySecs ? 30 : 10_000,
-      maxRequestRetries: 1,
+      maxRequestRetries: 2,
       useSessionPool: false,
       navigationTimeoutSecs: 30,
       respectRobotsTxtFile: false,
