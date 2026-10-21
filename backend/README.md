@@ -49,7 +49,7 @@ from this collection pipeline.
 
 ```text
 backend/
-  server.js       # Create the crawl service and start listening
+  server.js       # Create the crawl and classification services and start listening
   app.js          # Compose Express middleware and routes
   routes/         # Map URLs and HTTP methods to controllers
   controllers/    # Handle requests, response codes and downloads
@@ -61,6 +61,7 @@ backend/
   middleware/     # Shared HTTP error handling
   errors/         # Application error types
   crawler/        # Crawlee engine, discovery, extraction, robots and OCR
+  classifier/     # Gemini prompt, source selection, redaction and evidence checks
   scripts/        # CLI commands using the same service as the API
   test/           # Automated tests
 ```
@@ -70,7 +71,7 @@ views are JSON serializers, shared with CLI consumers; it does not render HTML
 templates. Controllers own HTTP concerns, and models own filesystem access.
 The crawler engine remains independent of Express.
 
-`createApp(crawlService)` accepts a service instance, and `createCrawlService`
+`createApp(crawlService, classificationService)` accepts service instances, and `createCrawlService`
 accepts a data directory, municipality registry and crawl function for testing.
 The storage models combine municipality and external-source files when returning
 a batch job.
@@ -222,6 +223,55 @@ are fine; double quotes break the key). Alternatively save the key as
 scripts load `backend/.env`; variables already set in the environment win, and
 `npm test` ignores it. On Render, set `FIREBASE_SERVICE_ACCOUNT` to the key JSON.
 
+## AI classification (Gemini)
+
+Each municipality is scored on the app's five criteria (`config/criteria.js`,
+the same IDs, titles and maximum points as `AiCriterion.kt`; 100 points in
+total) by Gemini, from the AI matches the crawler stored.
+
+```bash
+npm run classify                                  # all 33 municipalities
+npm run classify -- --municipality malmo --municipality lund
+npm run export:app                                # write the app's asset files
+```
+
+1. **Sources.** Results from the 10 newest finished crawls are combined, newest
+   copy first (incremental crawls skip unchanged pages). The same text under
+   several URLs is kept once. Text is cleaned, contact details and personal
+   identity numbers are redacted, and long texts are cut to the passages around
+   AI and criterion terms. The best sources per criterion (by the keyword lists
+   in `config/criteria.js`) are sent first: at most 40 sources and 200,000
+   characters, numbered `S1`, `S2`, ….
+2. **Prompt.** A fixed Swedish prompt (`classifier/prompt.js`, `promptVersion`)
+   gives the rubric per criterion and asks for points, a rationale and verbatim
+   quotes with source numbers, as JSON (structured output, temperature 0).
+   People are never named or assessed; names in quotes become `[namn]`.
+3. **Validation.** No score exists without a source: a quote counts only if it
+   appears in the cited source's text (`[namn]` and `…` may stand for omitted
+   text). Unknown sources and unverifiable quotes are dropped, a criterion left
+   without evidence gets 0, and points are capped at the criterion maximum.
+4. **Index.** The total (0–100) and maturity level (Låg, Initial, Pilot,
+   Etablerad) match `AiReadinessIndex.kt`.
+5. **Storage.** The latest result per municipality is saved in
+   `classifications/{municipalityId}` (Firestore) or
+   `data/classifications/{municipalityId}.json` (local), with the model, prompt
+   version, crawl IDs, per-criterion points, rationale and evidence quotes, and
+   the cited sources (result ID, URL, title, type, dates, SHA-256 and which
+   criteria they support). A municipality without sources gets `no_sources` and
+   0 points without a Gemini call. A failed call keeps the previous result.
+
+`npm run export:app` writes `municipality_scores.json`,
+`municipality_criteria.json` and `municipality_sources.json` (version 1) to
+`../app/src/main/assets/` (or `--out <dir>`), in the schemas the app reads.
+
+Set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`, default
+`gemini-3.8-flash`) in `backend/.env` or on Render. Rate limits and temporary
+errors (429/500/503) are retried three times with 10, 20 and 30 second pauses.
+
+Crawl keywords include open-data terms (`öppna data`, `dataportal`, …) so
+criterion 05 has pages to cite. Changing the keywords makes the next crawl a
+full one.
+
 ## Client-rendered pages (Playwright)
 
 Pages are fetched as static HTML with Crawlee's `CheerioCrawler` first. When a
@@ -333,6 +383,17 @@ active municipality or Dataportal; `currentMunicipality` is null during the
 Dataportal run. Municipal coverage has an expected count of **33**. Dataportal
 has no municipality code and its pages and AI matches do not count as municipal
 coverage or evidence for a particular municipality.
+
+
+Classification:
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/api/classifications` | Start a run; body `{ "municipalityIds": ["malmo"] }` or `{}` for all. 202, 409 if one is running, 503 without `GEMINI_API_KEY` |
+| `GET` | `/api/classifications/run` | Progress of the current or last run |
+| `GET` | `/api/classifications` | Latest classification of every municipality |
+| `GET` | `/api/classifications/:municipalityId` | One municipality's points, evidence and sources |
+| `GET` | `/api/classifications/export` | The app's three asset files as one JSON object |
 
 ## JSON, originals and OCR
 

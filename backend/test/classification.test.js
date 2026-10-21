@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { createApp } from '../app.js';
+import { buildPrompt, responseSchema } from '../classifier/prompt.js';
+import { redactPersonalData } from '../classifier/privacy.js';
+import { collectRecords, excerpt, selectSources } from '../classifier/sources.js';
+import { quoteInSource, validateClassification } from '../classifier/validate.js';
+import { criteria, maximumScore } from '../config/criteria.js';
+import { summarizePdf } from '../crawler/pdf.js';
+import { cleanText } from '../crawler/text.js';
+import { createClassificationService } from '../services/classificationService.js';
+
+const municipalities = [
+  { id: 'malmo', municipalityCode: '1280', name: 'Malmö' },
+  { id: 'lund', municipalityCode: '1281', name: 'Lund' },
+];
+const policyText = 'Kommunstyrelsen antog den 12 mars 2025 riktlinjer för användning av generativ AI i kommunens verksamheter. Kontakt: anna.svensson@malmo.se, 040-34 10 00.';
+const pilotText = 'Socialförvaltningen har genomfört ett pilotprojekt där AI-stöd används för att sammanfatta ärenden. Piloten utvärderades under hösten.';
+const record = (id, url, text, extra = {}) => ({ id, url, text, title: id, type: 'html', municipalityId: 'malmo', municipalityCode: '1280',
+  matchedKeywords: ['AI'], score: 1, crawledAt: '2026-10-21T12:00:00Z', ...extra });
+
+test('extracted text is cleaned and normalized, including PDF page text', () => {
+  assert.equal(cleanText('Kommu-\nnen  använder­ AI-\nstöd.\r\n\n\n\nNästa\tstycke '), 'Kommunen använder AI-\nstöd.\n\nNästa stycke');
+  const pdf = summarizePdf({ pages: [{ pageNumber: 1, text: 'Riktlinjer för gene-\nrativ   AI', method: 'text' }], pageCount: 1 }, ['generativ AI']);
+  assert.equal(pdf.pages[0].text, 'Riktlinjer för generativ AI');
+  assert.deepEqual(pdf.matchedKeywords, ['generativ AI'], 'words split across PDF lines match after cleaning');
+});
+
+test('contact details and identity numbers are removed before classification', () => {
+  const text = redactPersonalData('Mejla anna.svensson@malmo.se eller ring 040-34 10 00 / +46 40 341000. Personnummer 19850101-1234. År 2025-03-12.');
+  assert.equal(text, 'Mejla [e-post] eller ring [telefon] / [telefon]. Personnummer [personnummer]. År 2025-03-12.');
+});
+
+test('records are combined across crawls with the newest copy first and duplicates removed', () => {
+  const crawls = [
+    { id: 'new', results: [record('a', 'https://malmo.se/ai', `${policyText} Uppdaterad.`)] },
+    { id: 'old', results: [record('a', 'https://malmo.se/ai', policyText), record('b', 'https://malmo.se/ai?open=true', pilotText),
+      record('c', 'https://malmo.se/pilot', pilotText), record('d', 'https://lund.se/x', pilotText, { municipalityId: 'lund' }),
+      record('e', 'https://malmo.se/kort', 'AI')] },
+  ];
+  const byMunicipality = collectRecords(crawls);
+  const malmo = byMunicipality.get('malmo');
+  assert.deepEqual(malmo.map(({ id, crawlId }) => [id, crawlId]), [['a', 'new'], ['b', 'old']], 'same text under another URL and too short texts are dropped');
+  assert.equal(byMunicipality.get('lund').length, 1);
+});
+
+test('sources are numbered, ranked per criterion and cut to passages within the budget', () => {
+  const filler = 'Information om parkering och avfall. '.repeat(400);
+  const long = `${filler}Kommunen publicerar öppna data på dataportal.se. ${filler}`;
+  assert.ok(excerpt(long, 3000).includes('öppna data på dataportal.se'));
+  assert.ok(excerpt(long, 3000).length <= 3000);
+  const sources = selectSources([record('x', 'https://malmo.se/x', filler), record('a', 'https://malmo.se/a', policyText), record('p', 'https://malmo.se/p', long, { type: 'pdf' })],
+    { maxSources: 2, maxCharactersPerPage: 4000, maxCharactersPerPdf: 3000, maxTotalCharacters: 100_000, maxQuoteCharacters: 300 });
+  assert.deepEqual(sources.map(({ ref, id }) => [ref, id]), [['S1', 'a'], ['S2', 'p']]);
+  assert.ok(!sources[0].text.includes('anna.svensson'), 'personal data is redacted before sending');
+  const prompt = buildPrompt({ municipality: municipalities[0], sources });
+  for (const { title, maximumPoints } of criteria) assert.ok(prompt.includes(title) && prompt.includes(`0–${maximumPoints} poäng`));
+  assert.ok(prompt.includes('[S1] Webbsida: a') && prompt.includes('[S2] PDF: p'));
+  assert.ok(prompt.includes('enskilda personer'));
+  assert.deepEqual(responseSchema.properties.criteria.items.properties.id.enum, ['01', '02', '03', '04', '05']);
+  assert.equal(maximumScore, 100);
+});
+
+test('no score exists without a verified source quote', () => {
+  const sources = selectSources([record('a', 'https://malmo.se/a', policyText), record('c', 'https://malmo.se/c', pilotText)]);
+  assert.ok(quoteInSource('Kommunstyrelsen antog den 12 mars 2025 riktlinjer', sources[0].text));
+  assert.ok(quoteInSource('"Socialförvaltningen har genomfört ett pilotprojekt … sammanfatta ärenden."', sources[1].text));
+  assert.ok(!quoteInSource('Kommunen har en AI-strategi', sources[0].text));
+  const result = validateClassification({
+    summary: 'Malmö har riktlinjer. Kontakta anna@malmo.se.',
+    criteria: [
+      { id: '01', points: 99, rationale: 'Antagna riktlinjer.', evidence: [{ source: 'S1', quote: 'antog den 12 mars 2025 riktlinjer för användning av generativ AI' }] },
+      { id: '02', points: 12, rationale: 'Påstådd strategi.', evidence: [{ source: 'S1', quote: 'Kommunen har en AI-strategi med mål' }] },
+      { id: '03', points: 15, rationale: 'Pilot.', evidence: [{ source: 'S9', quote: pilotText.slice(0, 60) }, { source: 'S2', quote: pilotText.slice(0, 60) }] },
+      { id: '04', points: 5, rationale: 'Ingen källa.', evidence: [] },
+      { id: '99', points: 50, rationale: 'Okänt kriterium.', evidence: [{ source: 'S1', quote: policyText.slice(0, 40) }] },
+    ],
+  }, sources);
+  assert.deepEqual(result.criteria.map(({ id, points }) => [id, points]), [['01', 15], ['02', 0], ['03', 15], ['04', 0], ['05', 0]]);
+  assert.equal(result.totalScore, 30);
+  assert.equal(result.maturityLevel.label, 'Initial');
+  assert.equal(result.rejectedEvidence, 2, 'a made-up quote and an unknown source are rejected');
+  assert.deepEqual(result.criteria[2].evidence, [{ sourceId: 'c', quote: pilotText.slice(0, 60) }]);
+  assert.equal(result.summary, 'Malmö har riktlinjer. Kontakta [e-post].');
+});
+
+test('the service classifies each municipality, links its sources, saves it and exports app assets', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'kommun-classification-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const crawls = { 'crawl-2': [record('a', 'https://malmo.se/ai', policyText, { publishedAt: '2025-03-12T08:00:00Z' })],
+    'crawl-1': [record('c', 'https://malmo.se/pilot.pdf', pilotText, { type: 'pdf', title: 'Pilotrapport' })] };
+  const crawlService = {
+    async list() { return [{ id: 'running', status: 'running' }, { id: 'crawl-2', status: 'completed' }, { id: 'crawl-1', status: 'completed' }]; },
+    async results(id) { return { results: crawls[id] }; },
+  };
+  const prompts = [];
+  const gemini = { model: 'fake-gemini', async generateJson(prompt) {
+    prompts.push(prompt);
+    return { summary: 'Malmö har antagna riktlinjer och en pilot.', criteria: [
+      { id: '01', points: 15, rationale: 'Riktlinjer antagna av kommunstyrelsen.', evidence: [{ source: 'S1', quote: 'Kommunstyrelsen antog den 12 mars 2025 riktlinjer' }] },
+      { id: '03', points: 15, rationale: 'En genomförd pilot.', evidence: [{ source: 'S2', quote: 'genomfört ett pilotprojekt där AI-stöd används' }] },
+    ] };
+  } };
+  const service = createClassificationService({ crawlService, directory, municipalities, gemini });
+  const job = await service.classify({});
+  assert.equal(job.status, 'completed');
+  assert.deepEqual(job.municipalities.map(({ id, status }) => [id, status]), [['malmo', 'classified'], ['lund', 'no_sources']]);
+  assert.equal(prompts.length, 1, 'a municipality without sources is not sent to Gemini');
+  assert.ok(prompts[0].includes('Malmö kommun (kommunkod 1280)'));
+
+  const malmo = await service.get('malmo');
+  assert.equal(malmo.totalScore, 30);
+  assert.deepEqual(malmo.crawlIds, ['crawl-2', 'crawl-1']);
+  assert.deepEqual(malmo.sources.map(({ id, crawlId, criterionIds }) => [id, crawlId, criterionIds]), [['a', 'crawl-2', ['01']], ['c', 'crawl-1', ['03']]]);
+  assert.equal(malmo.model, 'fake-gemini');
+  assert.equal((await service.get('lund')).totalScore, 0);
+  await assert.rejects(service.classify({ municipalityIds: ['stockholm'] }), { status: 400 });
+
+  const exported = await service.exportForApp();
+  assert.deepEqual(exported.scores, { version: 1, scores: [
+    { municipalityCode: '1281', municipalityName: 'Lund', totalScore: 0 }, { municipalityCode: '1280', municipalityName: 'Malmö', totalScore: 30 }] });
+  assert.deepEqual(exported.criteria.records.find(({ municipalityCode }) => municipalityCode === '1280').points, { '01': 15, '02': 0, '03': 15, '04': 0, '05': 0 });
+  assert.deepEqual(exported.sources.sources[0], { id: 'a', municipalityCode: '1280', title: 'a', type: 'Webbsida', publicationDate: '2025-03-12',
+    url: 'https://malmo.se/ai', criterionIds: ['01'], evidence: 'Kommunal AI-policy: Riktlinjer antagna av kommunstyrelsen.',
+    snippet: 'Kommunstyrelsen antog den 12 mars 2025 riktlinjer' });
+  assert.equal(exported.sources.sources[1].type, 'PDF-dokument');
+});
+
+test('the classification API starts a run, reports progress and serves results', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'kommun-classification-api-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const crawlService = { async list() { return []; }, async results() { return { results: [] }; } };
+  const service = createClassificationService({ crawlService, directory, municipalities, gemini: { model: 'fake', async generateJson() { throw new Error('not called'); } } });
+  const server = createApp(crawlService, service).listen(0);
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  assert.equal((await fetch(`${base}/api/classifications/run`)).status, 404);
+  const started = await fetch(`${base}/api/classifications`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ municipalityIds: ['lund'] }) });
+  assert.equal(started.status, 202);
+  let run;
+  for (let i = 0; i < 100 && (run = await (await fetch(`${base}/api/classifications/run`)).json()).status === 'running'; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(run.status, 'completed');
+  assert.equal((await (await fetch(`${base}/api/classifications/lund`)).json()).status, 'no_sources');
+  assert.equal((await (await fetch(`${base}/api/classifications`)).json()).length, 1);
+  assert.equal((await fetch(`${base}/api/classifications/malmo`)).status, 404);
+  assert.equal((await (await fetch(`${base}/api/classifications/export`)).json()).scores.version, 1);
+  const invalid = await fetch(`${base}/api/classifications`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keywords: [] }) });
+  assert.equal(invalid.status, 400);
+});

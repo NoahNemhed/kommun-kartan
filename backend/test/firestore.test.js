@@ -76,3 +76,21 @@ test('a crawl left running in Firestore is marked interrupted on startup', { ski
   assert.equal(job.status, 'interrupted');
   assert.equal(job.municipalities[0].status, 'interrupted');
 });
+
+test('classifications are stored per municipality in Firestore', { skip: !emulator && 'FIRESTORE_EMULATOR_HOST not set' }, async () => {
+  const { connectFirestore } = await import('../models/firestore/client.js');
+  const { createClassificationService } = await import('../services/classificationService.js');
+  const firestore = connectFirestore({ projectId: 'demo-kommunkartan' });
+  const text = 'Kommunstyrelsen antog riktlinjer för användning av generativ AI i alla förvaltningar under 2025.';
+  const crawlService = { async list() { return [{ id: 'c1', status: 'completed' }]; },
+    async results() { return { results: [{ id: 'r1', url: 'https://malmo.se/ai', title: 'AI', type: 'html', text, municipalityId: 'malmo', municipalityCode: '1280' }] }; } };
+  const gemini = { model: 'fake', async generateJson() {
+    return { summary: 'Riktlinjer finns.', criteria: [{ id: '01', points: 15, rationale: 'Antagna riktlinjer.', evidence: [{ source: 'S1', quote: 'Kommunstyrelsen antog riktlinjer för användning av generativ AI' }] }] };
+  } };
+  const service = createClassificationService({ crawlService, storage: 'firestore', firestore, municipalities: municipalities.slice(0, 1), gemini });
+  assert.equal((await service.classify({})).status, 'completed');
+  const stored = (await firestore.collection('classifications').doc('malmo').get()).data();
+  assert.equal(stored.totalScore, 15);
+  assert.deepEqual(stored.sources.map(({ id, url }) => [id, url]), [['r1', 'https://malmo.se/ai']]);
+  assert.equal((await service.exportForApp()).scores.scores[0].totalScore, 15);
+});
