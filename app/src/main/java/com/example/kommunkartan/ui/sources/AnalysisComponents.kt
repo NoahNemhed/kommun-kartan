@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,15 +118,27 @@ internal fun AnalysisSummary(analysis: MunicipalityAnalysis) {
         val summary = buildAnnotatedString {
             withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(analysis.municipality.municipalityName) }
             append(" får ${analysis.municipality.readinessIndex.totalScore} av 100 poäng och hamnar på plats ${analysis.rank} av ${analysis.municipalities.size} i Skåne, ${abs(analysis.difference)} poäng ${if (analysis.difference >= 0) "över" else "under"} snittet.")
-            if (analysis.strongest != null && analysis.weakest != null) {
+            val strongest = analysis.strongest
+            val weakest = analysis.weakest
+            if (strongest.isNotEmpty() && weakest.isNotEmpty()) {
                 append(" Starkast inom ")
-                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(analysis.strongest!!.title.replaceFirstChar { it.lowercase() }) }
+                appendCriteria(strongest)
                 append(", störst förbättringspotential inom ")
-                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(analysis.weakest!!.title.replaceFirstChar { it.lowercase() }) }
+                appendCriteria(weakest)
                 append(".")
+            } else if (analysis.assessment != null && analysis.municipality.readinessIndex.totalScore == 0) {
+                append(" Inget av kriterierna har belagts med underlag.")
             }
         }
         Text(summary, fontSize = 15.sp, lineHeight = 22.5.sp)
+    }
+}
+
+/** "a", "a och b", "a, b och c", with each criterion title in semibold. */
+private fun AnnotatedString.Builder.appendCriteria(criteria: List<AiCriterion>) {
+    criteria.forEachIndexed { index, criterion ->
+        if (index > 0) append(if (index == criteria.lastIndex) " och " else ", ")
+        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(criterion.title.replaceFirstChar { it.lowercase() }) }
     }
 }
 

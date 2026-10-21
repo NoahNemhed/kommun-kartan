@@ -26,8 +26,17 @@ data class MunicipalityAnalysis(
     val next: MunicipalityScore? = ranked.getOrNull(rank)
 
     fun rankOf(score: MunicipalityScore): Int = ranked.indexOfFirst { it.municipalityCode == score.municipalityCode } + 1
-    val strongest: AiCriterion? get() = knownCriteria().maxByOrNull { assessment!!.points.getValue(it.number).toDouble() / it.maximumPoints }
-    val weakest: AiCriterion? get() = knownCriteria().minByOrNull { assessment!!.points.getValue(it.number).toDouble() / it.maximumPoints }
+    /** Every criterion sharing the best share of its maximum; empty without a real difference or with no points at all. */
+    val strongest: List<AiCriterion> get() = criteriaAt(best = true)
+    /** Every criterion sharing the lowest share of its maximum; empty when all criteria score the same. */
+    val weakest: List<AiCriterion> get() = criteriaAt(best = false)
+    private fun criteriaAt(best: Boolean): List<AiCriterion> {
+        val shares = knownCriteria().associateWith { assessment!!.points.getValue(it.number).toDouble() / it.maximumPoints }
+        if (shares.values.distinct().size < 2) return emptyList()
+        val target = if (best) shares.values.max() else shares.values.min()
+        if (best && target == 0.0) return emptyList()
+        return shares.filterValues { it == target }.keys.toList()
+    }
     private fun knownCriteria() = aiCriteria.takeIf { criteria ->
         criteria.all { assessment?.points?.containsKey(it.number) == true }
     } ?: emptyList()
