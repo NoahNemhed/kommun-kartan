@@ -47,7 +47,7 @@ test('a 33-municipality batch continues after failures and persists truthful cov
   const dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'skane-coverage-test-'));
   t.after(() => rm(dataDirectory, { recursive: true, force: true }));
   const calls = [];
-  const service = await createCrawlService({ dataDirectory, municipalities,
+  const service = await createCrawlService({ dataDirectory, municipalities, externalSources: [],
     async crawl({ municipality, onPage, onError, onSkipped }) {
       calls.push(municipality.id);
       if (municipality.id === municipalities[0].id) return onSkipped(municipality.websiteUrl);
@@ -67,6 +67,6 @@ test('a 33-municipality batch continues after failures and persists truthful cov
   assert.equal(report.allMunicipalitiesCollected, false);
   assert.equal(report.municipalities[0].status, 'blocked');
   assert.equal(report.municipalities[1].status, 'failed');
-  const restarted = await createCrawlService({ dataDirectory, municipalities });
+  const restarted = await createCrawlService({ dataDirectory, municipalities, externalSources: [] });
   assert.equal((await restarted.coverage(job.id)).collectedCount, 31);
 });

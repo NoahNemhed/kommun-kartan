@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -125,6 +126,7 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   const { results } = await (await fetch(`${apiUrl}${started.resultsUrl}`)).json();
   assert.equal(results.length, 1);
   assert.equal(results[0].municipalityCode, '0000');
+  assert.equal(results[0].id, createHash('sha256').update(`0000:${results[0].url}`).digest('hex'));
   assert.equal(results[0].reviewStatus, 'unreviewed');
   assert.equal(results[0].publishedAt, '2026-10-01');
   assert.ok(results[0].matchedKeywords.includes('maskininlärning'));
@@ -136,6 +138,7 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   assert.equal(documents.length, 2);
   const pdf = documents.find(({ contentType }) => contentType === 'application/pdf');
   assert.equal(pdf.sourceUrl, `${sourceUrl}/ai-policy.pdf`);
+  assert.equal(pdf.id, createHash('sha256').update(`0000:${pdf.sourceUrl}`).digest('hex'));
   assert.equal(pdf.sourcePageUrl, `${sourceUrl}/article`);
   assert.equal(pdf.publishedAt, null);
   assert.equal(pdf.sourcePagePublishedAt, '2026-10-01');

@@ -14,9 +14,11 @@ const { values } = parseArgs({ options: {
   'no-ocr': { type: 'boolean' },
 } });
 try {
+  if (values.municipality !== undefined) {
+    throw new Error('Municipality selection is no longer supported. Use all required sources: all 33 Skåne municipalities and Dataportal. Omit --municipality.');
+  }
   const service = await createCrawlService();
   const input = {};
-  if (values.municipality) input.municipalityIds = values.municipality.split(',');
   if (values['max-pages']) input.maxPagesPerMunicipality = Number(values['max-pages']);
   if (values['max-depth']) input.maxDepth = Number(values['max-depth']);
   if (values.limit) input.limit = Number(values.limit);
@@ -32,9 +34,10 @@ try {
   do {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     status = await service.get(job.id);
-    const progress = JSON.stringify([status.currentMunicipality, status.pagesCrawled, status.pdfCount, status.sites.filter(({ status }) => status === 'running').map(({ host }) => host)]);
+    const currentSource = status.currentSource ?? status.currentMunicipality;
+    const progress = JSON.stringify([currentSource, status.pagesCrawled, status.pdfCount, status.sites.filter(({ status }) => status === 'running').map(({ host }) => host)]);
     if (previous !== progress) {
-      console.log(`Municipality: ${status.currentMunicipality || 'finished'} | pages=${status.pagesCrawled} PDFs=${status.pdfCount} blockedPDFs=${status.blockedPdfs.length} | sites=${status.sites.filter(({ status }) => status === 'running').map(({ host }) => host).join(', ')}`);
+      console.log(`Source: ${currentSource ?? 'finished'} | pages=${status.pagesCrawled} PDFs=${status.pdfCount} blockedPDFs=${status.blockedPdfs.length} | sites=${status.sites.filter(({ status }) => status === 'running').map(({ host }) => host).join(', ')}`);
       previous = progress;
     }
   } while (status.status === 'running');
