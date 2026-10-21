@@ -1,4 +1,6 @@
 ﻿// URLs reviewed against Skånes Kommuner's official membership directory.
+import { isMunicipalHost } from './scope.js';
+
 export const registrySource = {
   url: 'https://skaneskommuner.se/skanes-kommuner/vara-medlemmar/',
   reviewedAt: '2026-10-21',
@@ -67,7 +69,7 @@ export function validateSkaneRegistry(entries = municipalities) {
     throw new Error('Municipality registry must contain all 33 unique Skåne municipality codes and IDs.');
   }
   for (const entry of entries) {
-    if (!entry.startUrls.length || entry.startUrls.some((url) => !entry.allowedHosts.includes(new URL(url).hostname))) {
+    if (!entry.startUrls.length || entry.startUrls.some((url) => !isMunicipalHost(new URL(url).hostname, entry.allowedHosts))) {
       throw new Error(`Invalid municipal seed scope: ${entry.id}`);
     }
   }

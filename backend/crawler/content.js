@@ -1,3 +1,5 @@
+import { isMunicipalHost } from './scope.js';
+
 export const defaultKeywords = [
   'AI',
   'artificiell intelligens',
@@ -78,7 +80,7 @@ export function normalizeCrawlUrl(value, baseUrl, allowedHosts, allowDocuments =
   try {
     const url = new URL(value, baseUrl);
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
-    if (!allowedHosts.includes(url.hostname) || url.port !== new URL(baseUrl).port) return null;
+    if (!isMunicipalHost(url.hostname, allowedHosts) || url.port !== new URL(baseUrl).port) return null;
     if (nonHtmlFile.test(url.pathname) && !(allowDocuments && isDocumentUrl(url.href))) return null;
     url.hash = '';
     for (const key of [...url.searchParams.keys()]) {
