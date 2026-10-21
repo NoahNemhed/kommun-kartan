@@ -94,10 +94,14 @@ export async function createCrawlService({
   async function run(job) {
     try {
       for (const municipality of municipalities.filter(({ id }) => job.options.municipalityIds.includes(id))) {
+        const progress = job.municipalities.find(({ id }) => id === municipality.id);
+        progress.status = 'running';
+        progress.startedAt = new Date().toISOString();
         job.currentMunicipality = municipality.id;
         await save(job);
         const recordError = async (error) => {
           job.failedPages += 1;
+          progress.failedPages += 1;
           job.errors.push({ municipalityId: municipality.id, ...error });
           await save(job);
         };
@@ -107,6 +111,7 @@ export async function createCrawlService({
             options: job.options,
             async onPage(article) {
               job.pagesCrawled += 1;
+              progress.pagesCrawled += 1;
               if (article) {
                 const id = createHash('sha256').update(`${municipality.municipalityCode}:${article.url}`).digest('hex');
                 if (!job.results.some((result) => result.id === id)) {
@@ -118,6 +123,7 @@ export async function createCrawlService({
                     reviewStatus: 'unreviewed',
                     ...article,
                   });
+                  progress.resultCount += 1;
                 }
               }
               await save(job);
@@ -125,12 +131,16 @@ export async function createCrawlService({
             onError: recordError,
             async onSkipped() {
               job.robotsSkipped += 1;
+              progress.robotsSkipped += 1;
               await save(job);
             },
           });
         } catch (error) {
           await recordError({ url: municipality.startUrls[0], message: error.message });
         }
+        progress.status = progress.failedPages ? 'completed_with_errors' : 'completed';
+        progress.finishedAt = new Date().toISOString();
+        await save(job);
       }
       job.status = job.failedPages ? 'completed_with_errors' : 'completed';
     } catch (error) {
@@ -166,6 +176,18 @@ export async function createCrawlService({
         robotsSkipped: 0,
         errors: [],
         results: [],
+        municipalities: options.municipalityIds.map((id) => ({
+          id,
+          municipalityCode: municipalities.find((municipality) => municipality.id === id).municipalityCode,
+          name: municipalities.find((municipality) => municipality.id === id).name,
+          status: 'pending',
+          startedAt: null,
+          finishedAt: null,
+          pagesCrawled: 0,
+          failedPages: 0,
+          robotsSkipped: 0,
+          resultCount: 0,
+        })),
       };
       activeJob = job;
       try {

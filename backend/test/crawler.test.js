@@ -97,6 +97,8 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   assert.equal(completed.status, 'completed_with_errors');
   assert.equal(completed.pagesCrawled, 3);
   assert.equal(completed.failedPages, 1);
+  assert.equal(completed.municipalities[0].pagesCrawled, 3);
+  assert.equal(completed.municipalities[0].resultCount, 1);
   assert.ok(completed.robotsSkipped >= 1);
   const { results } = await (await fetch(`${apiUrl}${started.resultsUrl}`)).json();
   assert.equal(results.length, 1);
