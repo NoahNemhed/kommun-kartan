@@ -1,5 +1,6 @@
 package com.example.kommunkartan.ui.map
 
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -71,6 +72,7 @@ class MapViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                Log.w("MapViewModel", "Could not load municipalities from the backend.", error)
                 uiState.copy(isLoading = false, loadError = "Kommundata kunde inte hämtas. Kontrollera anslutningen och försök igen.")
             }
         }

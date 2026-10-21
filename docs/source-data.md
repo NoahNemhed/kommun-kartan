@@ -6,6 +6,10 @@ Backenden läser Gemini-klassificeringarna i Firestore (`classifications`) och
 formaterar om dem till appens format. Adressen sätts vid bygget:
 `-Pkommunkartan.apiBaseUrl=https://<tjänst>.onrender.com/`; standard är
 `http://10.0.2.2:3000/`, alltså en lokal backend sedd från emulatorn.
+Android 17 (API 37) blockerar lokala nätverksadresser som 10.0.2.2 för appar
+som riktar sig mot SDK 37. Debugbygget deklarerar därför
+`ACCESS_LOCAL_NETWORK` och frågar efter behörigheten vid start när backenden
+ligger på det lokala nätverket; efter godkännande hämtas datan igen.
 
 Svaret har `version` (1) och en lista `municipalities`. Varje kommun har
 `municipalityCode`, `municipalityName`, `totalScore`, `points` per kriterium och
