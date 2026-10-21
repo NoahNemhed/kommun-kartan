@@ -39,8 +39,8 @@ The crawler engine remains independent of Express.
 
 `createApp(crawlService)` accepts a service instance, and `createCrawlService`
 accepts a data directory, municipality registry and crawl function for testing.
-Existing endpoints, JSON formats, CLI commands and `data/crawls/` paths are
-preserved, so saved crawl files need no migration.
+Existing endpoints, API JSON formats and crawl commands remain available.
+The storage models combine municipality files when returning a batch job.
 
 ## Run a crawl
 
@@ -183,9 +183,34 @@ reservation; sitemap/robots requests and PDFs are excluded from the HTML budget.
 
 ## JSON, originals and OCR
 
-Job manifests live at `data/crawls/<job-id>.json`. Matching originals live in
-`data/crawls/<job-id>/documents/`. JSON includes `results`, `pdfs`, `blockedPdfs`,
-`duplicatePdfs`, `sites`, successful page observations and errors.
+Collected data is separated by municipality ID and crawl run:
+
+```text
+data/crawls/
+  <job-id>.json                 # Batch status, options and progress
+  malmo/
+    <job-id>/
+      crawl.json                # Malmö records only
+      documents/                # Malmö HTML, PDFs and other originals
+  lund/
+    <job-id>/
+      crawl.json                # Lund records only
+      documents/
+```
+
+Each municipality's `crawl.json` includes its `results`, `documents`, `pdfs`,
+`blockedPdfs`, `duplicatePdfs`, `sites`, successful page observations and errors.
+Separate run directories preserve earlier crawls. The root manifest holds batch
+metadata and any legacy records without a municipality; extracted municipal
+content is stored in the municipality folders. The API still combines records
+across the requested municipalities, and download URLs remain the same.
+
+To reorganize files collected with the old layout, wait for crawls to finish and
+run `npm run migrate:crawls`. Migration splits combined JSON, copies each original
+into its municipality folder, checks that its bytes match, then removes the old
+copy. Conflicting files stop migration without overwriting either copy. The
+command can be run again safely. Legacy manifests and original download paths
+remain readable before migration.
 
 Each extracted PDF includes `name`, source URL, referring page, SHA-256, text,
 per-page text and extraction method, OCR page count, keyword score and snippets.

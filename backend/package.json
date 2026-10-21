@@ -9,6 +9,7 @@
     "dev": "node --watch server.js",
     "test": "node --test",
     "crawl": "node scripts/crawl.js",
+    "migrate:crawls": "node scripts/migrate-crawl-data.js",
     "verify:coverage": "node scripts/verify-coverage.js",
     "audit:collection": "node scripts/audit-skane.js",
     "verify:ocr": "node scripts/verify-ocr.js"
