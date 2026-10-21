@@ -8,11 +8,16 @@ export function crawlDirectory(dataDirectory, jobId) {
   return path.resolve(dataDirectory, jobId);
 }
 
-export function municipalityCrawlDirectory(dataDirectory, municipalityId, jobId) {
+export function municipalityDirectory(dataDirectory, municipalityId) {
   if (typeof municipalityId !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/.test(municipalityId)) {
     throw new Error('Invalid municipality storage ID.');
   }
+  return path.resolve(dataDirectory, municipalityId);
+}
+
+export function municipalityCrawlDirectory(dataDirectory, municipalityId, jobId) {
+  const directory = municipalityDirectory(dataDirectory, municipalityId);
   // Validate IDs before using them as path segments, including during migration.
   crawlDirectory(dataDirectory, jobId);
-  return path.resolve(dataDirectory, municipalityId, jobId);
+  return path.join(directory, jobId);
 }
