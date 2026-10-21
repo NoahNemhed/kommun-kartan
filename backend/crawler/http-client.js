@@ -1,0 +1,139 @@
+import { Readable } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { NonRetryableError } from 'crawlee';
+import robotsParser from 'robots-parser';
+import { maxDocumentBytes } from './documents.js';
+
+export const botName = 'KommunKartanBot';
+export class CrawlPolicyError extends NonRetryableError {
+  constructor(code, message) { super(message); this.code = code; }
+}
+
+// One policy instance is shared by HTML, documents, redirects and retries.
+// Native fetch uses manual redirects so each destination is checked BEFORE access.
+export class MunicipalHttpClient {
+  constructor(municipality, { delayMs = 2000 } = {}) {
+    this.hosts = municipality.allowedHosts;
+    this.ports = new Set(municipality.startUrls.map((url) => new URL(url).port));
+    this.delayMs = delayMs;
+    this.nextRequestAt = 0;
+    this.lastRequestAt = 0;
+    this.robots = new Map();
+  }
+
+  checkScope(value) {
+    const url = new URL(value);
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password
+      || !this.hosts.includes(url.hostname) || !this.ports.has(url.port)) {
+      throw new CrawlPolicyError('out_of_scope', `URL outside municipal hosts: ${url.href}`);
+    }
+    return url;
+  }
+
+  async throttle(signal) {
+    const wait = this.nextRequestAt - Date.now();
+    if (wait > 0) await sleep(wait, undefined, { signal });
+    this.lastRequestAt = Date.now();
+    this.nextRequestAt = this.lastRequestAt + this.delayMs;
+  }
+
+  async readBody(response, limit) {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body ?? []) {
+      size += chunk.length;
+      if (size > limit) throw new CrawlPolicyError('too_large', `Response exceeds ${limit} bytes.`);
+      chunks.push(Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+  }
+
+  async loadRobots(origin, signal) {
+    let url = new URL('/robots.txt', origin);
+    for (let redirects = 0; redirects <= 5; redirects += 1) {
+      this.checkScope(url);
+      await this.throttle(signal);
+      const response = await fetch(url, { redirect: 'manual', signal, headers: { 'user-agent': `${botName}/1.0` } });
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        await response.body?.cancel();
+        const location = response.headers.get('location');
+        if (!location) break;
+        url = new URL(location, url);
+        continue;
+      }
+      if ([404, 410].includes(response.status)) {
+        await response.body?.cancel();
+        return robotsParser(`${origin}/robots.txt`, '');
+      }
+      if (response.status !== 200 || /text\/html/i.test(response.headers.get('content-type') || '')) {
+        await response.body?.cancel();
+        throw new CrawlPolicyError('robots_unavailable', `Cannot verify robots.txt (${response.status}) at ${origin}.`);
+      }
+      const body = await this.readBody(response, 512 * 1024);
+      const rules = robotsParser(`${origin}/robots.txt`, body.toString('utf8'));
+      const crawlDelay = rules.getCrawlDelay(botName);
+      if (Number.isFinite(crawlDelay) && crawlDelay > 0) {
+        this.delayMs = Math.max(this.delayMs, crawlDelay * 1000);
+        this.nextRequestAt = Math.max(this.nextRequestAt, this.lastRequestAt + this.delayMs);
+      }
+      return rules;
+    }
+    throw new CrawlPolicyError('robots_unavailable', `Too many robots.txt redirects at ${origin}.`);
+  }
+
+  async allowed(value, signal) {
+    const url = this.checkScope(value);
+    if (!this.robots.has(url.origin)) this.robots.set(url.origin, this.loadRobots(url.origin, signal));
+    let rules;
+    try { rules = await this.robots.get(url.origin); }
+    catch (error) {
+      throw new CrawlPolicyError('robots_unavailable', `Cannot verify robots.txt: ${error.message}`);
+    }
+    if (rules.isAllowed(url.href, botName) === false) throw new CrawlPolicyError('robots_disallowed', `robots.txt disallows ${url.href}`);
+    return url;
+  }
+
+  async stream(request, onRedirect) {
+    const signal = AbortSignal.any([AbortSignal.timeout(30_000), ...(request.signal ? [request.signal] : [])]);
+    let url = await this.allowed(request.url, signal);
+    const redirectUrls = [];
+    for (let redirects = 0; redirects <= 5; redirects += 1) {
+      await this.throttle(signal);
+      const response = await fetch(url, {
+        redirect: 'manual', signal,
+        headers: { 'user-agent': `${botName}/1.0`, 'accept-language': 'sv-SE,sv;q=0.9,en;q=0.7' },
+      });
+      const headers = Object.fromEntries(response.headers);
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        await response.body?.cancel();
+        const location = response.headers.get('location');
+        if (!location) throw new CrawlPolicyError('invalid_redirect', 'Redirect is missing a Location header.');
+        const next = await this.allowed(new URL(location, url), signal);
+        onRedirect?.({ url: url.href, headers, statusCode: response.status }, { url: next.href, headers: {} });
+        redirectUrls.push(url);
+        url = next;
+        continue;
+      }
+      const stream = Readable.from((async function* () {
+        let size = 0;
+        for await (const chunk of response.body ?? []) {
+          size += chunk.length;
+          if (size > maxDocumentBytes) throw new CrawlPolicyError('too_large', 'Response exceeds 20 MiB.');
+          yield Buffer.from(chunk);
+        }
+      })());
+      return { stream, request, redirectUrls, url: url.href, headers, statusCode: response.status,
+        statusMessage: response.statusText, trailers: {}, complete: true };
+    }
+    throw new CrawlPolicyError('invalid_redirect', 'Too many redirects.');
+  }
+
+  async sendRequest(request) {
+    const response = await this.stream(request);
+    const chunks = [];
+    for await (const chunk of response.stream) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    return { ...response, body: request.responseType === 'buffer' ? bytes
+      : request.responseType === 'json' ? JSON.parse(bytes.toString()) : bytes.toString() };
+  }
+}

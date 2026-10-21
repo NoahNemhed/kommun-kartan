@@ -2,9 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { CheerioCrawler, Configuration, HttpCrawler } from 'crawlee';
 import { extractArticle, isDocumentUrl, keywordMatches, normalizeCrawlUrl } from './content.js';
 import { documentTypes, maxDocumentBytes } from './documents.js';
+import { MunicipalHttpClient } from './http-client.js';
 
 export async function crawlMunicipality({ municipality, options, onPage, onDocument = async () => {}, onError, onSkipped, delaySecs = 2 }) {
   const documentRequests = new Map();
+  const httpClient = new MunicipalHttpClient(municipality, { delayMs: delaySecs * 1000 });
+  const reportFailure = async (request, error) => {
+    if (error.code === 'robots_disallowed') await onSkipped(request.url);
+    else await onError({ url: request.url, code: error.code, message: error.message });
+  };
   const queuedUrls = new Set();
   const visitedUrls = new Set();
   const queueLimit = options.maxPagesPerMunicipality * 5;
@@ -24,12 +30,12 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
     maxCrawlDepth: options.maxDepth,
     maxConcurrency: 1,
     maxRequestsPerMinute: delaySecs ? 30 : 10_000,
-    sameDomainDelaySecs: delaySecs,
+    httpClient,
     maxRequestRetries: 1,
     useSessionPool: false,
     navigationTimeoutSecs: 30,
     requestHandlerTimeoutSecs: 60,
-    respectRobotsTxtFile: { userAgent: 'KommunKartanBot' },
+    respectRobotsTxtFile: false, // Enforced by the shared fail-closed HTTP client.
     preNavigationHooks: [(_context, requestOptions) => {
       requestOptions.headers = {
         ...requestOptions.headers,
@@ -91,7 +97,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
       await enqueueLinks({ urls, strategy: 'all' });
     },
     async failedRequestHandler({ request }, error) {
-      await onError({ url: request.url, message: error.message });
+      await reportFailure(request, error);
     },
     async onSkippedRequest({ url, reason }) {
       if (reason === 'robotsTxt') await onSkipped(url);
@@ -110,12 +116,12 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
     const downloader = new HttpCrawler({
       maxConcurrency: 1,
       maxRequestsPerCrawl: options.maxDocumentsPerMunicipality,
-      sameDomainDelaySecs: delaySecs,
+      httpClient,
       maxRequestsPerMinute: delaySecs ? 30 : 10_000,
       maxRequestRetries: 1,
       useSessionPool: false,
       navigationTimeoutSecs: 30,
-      respectRobotsTxtFile: { userAgent: 'KommunKartanBot' },
+      respectRobotsTxtFile: false,
       additionalMimeTypes: Object.keys(documentTypes),
       preNavigationHooks: [(_context, requestOptions) => {
         requestOptions.headers = { ...requestOptions.headers, 'user-agent': 'KommunKartanBot/1.0' };
@@ -136,7 +142,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
         }
         await onDocument({ ...request.userData, body, contentType: contentType.type, sourceUrl: request.url, finalUrl });
       },
-      async failedRequestHandler({ request }, error) { await onError({ url: request.url, message: error.message }); },
+      async failedRequestHandler({ request }, error) { await reportFailure(request, error); },
       async onSkippedRequest({ url, reason }) { if (reason === 'robotsTxt') await onSkipped(url); },
     }, documentConfig);
     try { await downloader.run([...documentRequests.values()]); }

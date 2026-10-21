@@ -144,9 +144,15 @@ AI keywords are also followed. Tracking parameters/fragments are removed and
 duplicate URLs are skipped.
 
 It uses [Crawlee's CheerioCrawler](https://crawlee.dev/js/api/cheerio-crawler/class/CheerioCrawler)
-with robots.txt checks for `KommunKartanBot`, one request at a time, a two-second
-same-domain delay, a 30-request/minute limit, one retry, and a bounded queue.
-If robots.txt cannot be fetched, Crawlee logs a warning and continues.
+with a shared HTTP policy for `KommunKartanBot`, one request at a time, at least
+two seconds between requests, a 30-request/minute crawler limit, one retry, and
+a bounded queue. The shared policy covers HTML, robots.txt, binary downloads,
+retries, and redirects, including across bare/`www` host aliases. It honors a
+longer robots.txt `Crawl-delay`. Robots rules are cached per origin for the run.
+If robots.txt cannot be verified, page access stops for that origin; a 404/410
+robots response is treated as no rules. Disallowed URLs are counted separately.
+Redirect destinations are checked against scope and robots before they are fetched.
+Streamed responses are aborted above 20 MiB, including decompressed data.
 
 This version extracts **server-rendered HTML** and downloads linked documents.
 It does not execute page JavaScript, text-extract PDF/Office documents, crawl login areas, discover unlinked
