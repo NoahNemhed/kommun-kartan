@@ -25,7 +25,8 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
   const isDataportal = municipality.id === 'dataportal' && municipality.type === 'external';
   let renderFailure = null;
   // Sitemap URLs unchanged since a site's last complete crawl are skipped,
-  // except AI-looking URLs and pages that matched before.
+  // except AI-looking URLs and pages that matched before. Every earlier match
+  // is fetched again, so the newest crawl holds all current AI material.
   const incremental = options.incremental !== false && previousState !== null;
   const previouslyMatched = new Set((previousState?.matchedUrls ?? [])
     .map((url) => normalizeCrawlUrl(url, url, municipality.allowedHosts)).filter(Boolean));
@@ -82,7 +83,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
     }
     const identity = pageKey(url);
     if (seenPages.has(identity) || (key === siteKey(base) && depth > maxDepth)) return;
-    const priority = aiLinkScore(url, name, options.keywords) > 0;
+    const priority = previouslyMatched.has(url) || aiLinkScore(url, name, options.keywords) > 0;
     // Login, intranet and similar sections never hold public AI material.
     if (!priority && !isNew && isSkippedUrl(url)) { site.skippedByRule += 1; return; }
     if (site.largeSitemap && !fromSitemap && !isNew && !priority) return;
@@ -111,6 +112,15 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
       sourcePageUrl: sourceSitemapUrl ? null : base, sourceSitemapUrl, sourcePagePublishedAt: article?.publishedAt ?? null } };
     if (!existing || descriptor.userData.priority > existing.userData.priority) selectedDocuments.set(identity, descriptor);
     return !existing;
+  }
+
+  // An earlier matching document is fetched even if no crawled page links to it now.
+  function selectPreviousDocument(value) {
+    const url = normalizeCrawlUrl(value, value, municipality.allowedHosts, true);
+    if (!url || !isDocumentUrl(url) || selectedDocuments.has(pdfIdentity(url))) return;
+    selectedDocuments.set(pdfIdentity(url), { url, uniqueKey: pdfIdentity(url), userData: { kind: isPdfUrl(url) ? 'pdf' : 'document', selected: true,
+      name: decoded(new URL(url).pathname.split('/').at(-1)), priority: 2, selectionReason: 'previous_match',
+      sourcePageUrl: null, sourceSitemapUrl: null, sourcePagePublishedAt: null } });
   }
 
   async function flushPriorityDocuments() {
@@ -394,6 +404,12 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
 
   try {
     for (const seed of municipality.startUrls) await schedulePage(seed, seed);
+    if (incremental) {
+      for (const url of previousState.matchedUrls ?? []) {
+        if (isDocumentUrl(url)) selectPreviousDocument(url); else await schedulePage(url, url);
+      }
+      await flushPriorityDocuments();
+    }
     await drainSites();
     phase = 'documents';
     // AI-named PDFs were dispatched ahead of HTML as discovered. Defer neutral

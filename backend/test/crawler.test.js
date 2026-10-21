@@ -166,10 +166,10 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   const repeated = await service.start({ maxPagesPerMunicipality: 10 });
   await waitForJob(service, repeated.id);
   assert.equal((await service.results(repeated.id)).results[0].id, results[0].id);
-  const limited = await service.start({ maxPagesPerMunicipality: 1 });
+  const limited = await service.start({ maxPagesPerMunicipality: 1, incremental: false });
   assert.equal((await waitForJob(service, limited.id)).pagesCrawled, 1);
   assert.equal((await service.results(limited.id)).results.length, 0);
-  const shallow = await service.start({ maxDepth: 1 });
+  const shallow = await service.start({ maxDepth: 1, incremental: false });
   assert.equal((await waitForJob(service, shallow.id)).pagesCrawled, 2);
   assert.equal((await service.results(shallow.id)).results.length, 0);
 

@@ -90,10 +90,18 @@ test('no score exists without a verified source quote', () => {
 test('the service classifies each municipality, links its sources, saves it and exports app assets', async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'kommun-classification-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const crawls = { 'crawl-2': [record('a', 'https://malmo.se/ai', policyText, { publishedAt: '2025-03-12T08:00:00Z' })],
-    'crawl-1': [record('c', 'https://malmo.se/pilot.pdf', pilotText, { type: 'pdf', title: 'Pilotrapport' })] };
+  const finished = (status) => [{ id: 'malmo', status }, { id: 'lund', status: 'completed' }];
+  const crawls = {
+    'crawl-3': [],
+    'crawl-2': [record('a', 'https://malmo.se/ai', policyText, { publishedAt: '2025-03-12T08:00:00Z' }),
+      record('c', 'https://malmo.se/pilot.pdf', pilotText, { type: 'pdf', title: 'Pilotrapport' })],
+    'crawl-1': [record('z', 'https://malmo.se/borttagen', `${pilotText} Gammal sida som inte finns kvar.`)],
+  };
   const crawlService = {
-    async list() { return [{ id: 'running', status: 'running' }, { id: 'crawl-2', status: 'completed' }, { id: 'crawl-1', status: 'completed' }]; },
+    async list() { return [{ id: 'running', status: 'running', municipalities: finished('completed') },
+      { id: 'crawl-3', status: 'completed_with_errors', municipalities: finished('blocked') },
+      { id: 'crawl-2', status: 'completed', municipalities: finished('completed') },
+      { id: 'crawl-1', status: 'completed', municipalities: finished('completed') }]; },
     async results(id) { return { results: crawls[id] }; },
   };
   const prompts = [];
@@ -113,8 +121,9 @@ test('the service classifies each municipality, links its sources, saves it and 
 
   const malmo = await service.get('malmo');
   assert.equal(malmo.totalScore, 30);
-  assert.deepEqual(malmo.crawlIds, ['crawl-2', 'crawl-1']);
-  assert.deepEqual(malmo.sources.map(({ id, crawlId, criterionIds }) => [id, crawlId, criterionIds]), [['a', 'crawl-2', ['01']], ['c', 'crawl-1', ['03']]]);
+  assert.equal(malmo.crawlId, 'crawl-2', 'the newest crawl where Malmö finished; crawl-3 was blocked');
+  assert.deepEqual(malmo.sources.map(({ id, crawlId, criterionIds }) => [id, crawlId, criterionIds]), [['a', 'crawl-2', ['01']], ['c', 'crawl-2', ['03']]]);
+  assert.ok(!prompts[0].includes('borttagen'), 'older crawls are not used');
   assert.equal(malmo.model, 'fake-gemini');
   assert.equal((await service.get('lund')).totalScore, 0);
   await assert.rejects(service.classify({ municipalityIds: ['stockholm'] }), { status: 400 });
@@ -186,7 +195,8 @@ test('a run stops when the quota is used up and continues later with missingOnly
   t.after(() => rm(directory, { recursive: true, force: true }));
   const three = [...municipalities, { id: 'ystad', municipalityCode: '1286', name: 'Ystad' }];
   const results = three.map(({ id, municipalityCode }) => record(`${id}-ai`, `https://${id}.se/ai`, `${policyText} ${id}`, { municipalityId: id, municipalityCode }));
-  const crawlService = { async list() { return [{ id: 'c', status: 'completed' }]; }, async results() { return { results }; } };
+  const crawlService = { async list() { return [{ id: 'c', status: 'completed', municipalities: three.map(({ id }) => ({ id, status: 'completed' })) }]; },
+    async results() { return { results }; } };
   let quotaLeft = 1;
   const gemini = { model: 'fake', async generateJson() {
     if (quotaLeft-- <= 0) throw new QuotaExhaustedError('Daily Gemini quota used up for fake.', 3600);

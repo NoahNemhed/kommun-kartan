@@ -5,6 +5,8 @@ import { buildPrompt, promptVersion, responseSchema } from '../classifier/prompt
 import { collectRecords, selectSources } from '../classifier/sources.js';
 import { validateClassification } from '../classifier/validate.js';
 import { classificationLimits, criteria, maturityLevel } from '../config/criteria.js';
+
+const finishedStatuses = new Set(['completed', 'completed_with_errors']);
 import { municipalities as configuredMunicipalities } from '../crawler/municipalities.js';
 import { ApiError } from '../errors/ApiError.js';
 import { createClassificationModel } from '../models/classificationModel.js';
@@ -36,19 +38,30 @@ export function createClassificationService({
     return client;
   }
 
-  // Newest finished crawls first, so the newest copy of a page wins.
-  async function loadRecords() {
-    const crawls = (await crawlService.list()).filter(({ status }) => status !== 'running').slice(0, limits.maxCrawls);
-    const loaded = [];
-    for (const { id } of crawls) loaded.push({ id, results: (await crawlService.results(id)).results ?? [] });
-    return { crawlIds: crawls.map(({ id }) => id), records: collectRecords(loaded) };
+  // Each municipality is classified from the newest crawl in which it
+  // finished: incremental crawls fetch every earlier match again, so that crawl
+  // holds all current material. A crawl where the municipality failed or was
+  // blocked is passed over, so an outage does not erase its sources.
+  async function loadRecords(municipalityIds) {
+    const crawls = await crawlService.list();
+    const results = new Map();
+    const byMunicipality = new Map();
+    for (const id of municipalityIds) {
+      const crawl = crawls.find(({ status, municipalities: progress = [] }) => status !== 'running'
+        && progress.some((entry) => entry.id === id && finishedStatuses.has(entry.status)));
+      if (!crawl) continue;
+      if (!results.has(crawl.id)) results.set(crawl.id, (await crawlService.results(crawl.id)).results ?? []);
+      const records = results.get(crawl.id).filter(({ municipalityId }) => municipalityId === id);
+      byMunicipality.set(id, { crawlId: crawl.id, records: collectRecords([{ id: crawl.id, results: records }]).get(id) ?? [] });
+    }
+    return byMunicipality;
   }
 
-  async function classifyMunicipality(municipality, records, crawlIds, gemini) {
+  async function classifyMunicipality(municipality, { crawlId = null, records = [] } = {}, gemini) {
     const sources = selectSources(records, limits);
     const base = {
       municipalityId: municipality.id, municipalityCode: municipality.municipalityCode, municipalityName: municipality.name,
-      classifiedAt: new Date().toISOString(), model: gemini.model, promptVersion, crawlIds, sourcesReviewed: sources.length,
+      classifiedAt: new Date().toISOString(), model: gemini.model, promptVersion, crawlId, sourcesReviewed: sources.length,
     };
     if (!sources.length) {
       return { ...base, status: 'no_sources', totalScore: 0, maturityLevel: maturityLevel(0), summary: '', rejectedEvidence: 0, sources: [],
@@ -73,7 +86,7 @@ export function createClassificationService({
   async function run(job, municipalityIds, gemini, onProgress) {
     try {
       const existing = job.missingOnly ? new Set((await model.list()).map(({ municipalityId }) => municipalityId)) : new Set();
-      const { crawlIds, records } = await loadRecords();
+      const records = await loadRecords(municipalityIds.filter((id) => !existing.has(id)));
       for (const id of municipalityIds) {
         const municipality = municipalities.find((entry) => entry.id === id);
         const progress = job.municipalities.find((entry) => entry.id === id);
@@ -88,7 +101,7 @@ export function createClassificationService({
         progress.status = 'running';
         onProgress?.(job, progress);
         try {
-          const record = await classifyMunicipality(municipality, records.get(id) ?? [], crawlIds, gemini);
+          const record = await classifyMunicipality(municipality, records.get(id), gemini);
           await model.save(record);
           Object.assign(progress, { status: record.status, totalScore: record.totalScore, sourcesCited: record.sources.length, model: record.model });
         } catch (error) {

@@ -171,9 +171,12 @@ skip work that cannot produce new AI material:
 
 - **Unchanged pages.** On sites with a large sitemap (100+ URLs), a page whose
   sitemap `lastmod` is older than the site's last *complete* crawl is skipped.
-  A site cut off by a page limit is not marked complete. AI-looking URLs and
-  pages that matched before are always fetched. Small sites are always crawled
-  in full, since their pages are found by following links.
+  A site cut off by a page limit is not marked complete. AI-looking URLs are
+  always fetched. Small sites are always crawled in full, since their pages are
+  found by following links.
+- **Earlier matches.** Every page and document that matched before is queued
+  first and fetched again, even when no crawled page links to it any more. So
+  the newest crawl holds all current AI material, and removed pages drop out.
 - **PDFs already read.** Extracted text is cached by content SHA-256. A PDF with
   the same bytes is scored from the cache with the current keywords, without
   parsing or OCR. Incomplete extractions (failed or disabled OCR) are not cached.
@@ -184,8 +187,8 @@ skip work that cannot produce new AI material:
 Unchanged-page skipping is turned off when the keywords change, at least every
 30 days (`fullCrawlIntervalDays`), and with `--full` or `incremental: false`.
 Source progress shows `incremental`; site progress shows `skippedUnchanged` and
-`skippedByRule`. Records from skipped pages are not copied into the new crawl:
-use the newest full crawl for a complete picture, or combine crawls.
+`skippedByRule`. Skipped pages are unchanged pages that did not match, so the
+newest crawl is complete for AI material on its own.
 
 ## Firestore storage
 
@@ -236,13 +239,15 @@ npm run classify -- --missing                     # only municipalities not yet 
 npm run export:app                                # write the app's asset files
 ```
 
-1. **Sources.** Results from the 10 newest finished crawls are combined, newest
-   copy first (incremental crawls skip unchanged pages). The same text under
-   several URLs is kept once. Text is cleaned, contact details and personal
-   identity numbers are redacted, and long texts are cut to the passages around
-   AI and criterion terms. The best sources per criterion (by the keyword lists
-   in `config/criteria.js`) are sent first: at most 40 sources and 200,000
-   characters, numbered `S1`, `S2`, ….
+1. **Sources.** Each municipality uses its newest crawl in which it finished
+   (`completed` or `completed_with_errors`); a crawl where it failed or was
+   blocked is passed over. Incremental crawls fetch every earlier match again,
+   so that one crawl holds all current material, and pages that are gone drop
+   out. The same text under several URLs is kept once. Text is cleaned, contact
+   details and personal identity numbers are redacted, and long texts are cut
+   to the passages around AI and criterion terms. The best sources per
+   criterion (by the keyword lists in `config/criteria.js`) are sent first: at
+   most 40 sources and 200,000 characters, numbered `S1`, `S2`, ….
 2. **Prompt.** A fixed Swedish prompt (`classifier/prompt.js`, `promptVersion`)
    gives the rubric per criterion and asks for points, a rationale and verbatim
    quotes with source numbers, as JSON (structured output, temperature 0).
@@ -256,7 +261,7 @@ npm run export:app                                # write the app's asset files
 5. **Storage.** The latest result per municipality is saved in
    `classifications/{municipalityId}` (Firestore) or
    `data/classifications/{municipalityId}.json` (local), with the model, prompt
-   version, crawl IDs, per-criterion points, rationale and evidence quotes, and
+   version, crawl ID, per-criterion points, rationale and evidence quotes, and
    the cited sources (result ID, URL, title, type, dates, SHA-256 and which
    criteria they support). A municipality without sources gets `no_sources` and
    0 points without a Gemini call. A failed call keeps the previous result.

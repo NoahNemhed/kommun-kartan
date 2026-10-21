@@ -82,7 +82,7 @@ test('classifications are stored per municipality in Firestore', { skip: !emulat
   const { createClassificationService } = await import('../services/classificationService.js');
   const firestore = connectFirestore({ projectId: 'demo-kommunkartan' });
   const text = 'Kommunstyrelsen antog riktlinjer för användning av generativ AI i alla förvaltningar under 2025.';
-  const crawlService = { async list() { return [{ id: 'c1', status: 'completed' }]; },
+  const crawlService = { async list() { return [{ id: 'c1', status: 'completed', municipalities: [{ id: 'malmo', status: 'completed' }] }]; },
     async results() { return { results: [{ id: 'r1', url: 'https://malmo.se/ai', title: 'AI', type: 'html', text, municipalityId: 'malmo', municipalityCode: '1280' }] }; } };
   const gemini = { model: 'fake', async generateJson() {
     return { summary: 'Riktlinjer finns.', criteria: [{ id: '01', points: 15, rationale: 'Antagna riktlinjer.', evidence: [{ source: 'S1', quote: 'Kommunstyrelsen antog riktlinjer för användning av generativ AI' }] }] };

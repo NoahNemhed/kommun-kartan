@@ -96,6 +96,4 @@ export const classificationLimits = {
   maxCharactersPerPdf: 15_000,
   maxTotalCharacters: 200_000,
   maxQuoteCharacters: 300,
-  // Newest crawls whose results are combined (incremental crawls skip unchanged pages).
-  maxCrawls: 10,
 };

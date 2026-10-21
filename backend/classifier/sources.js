@@ -10,9 +10,8 @@ const criterionPatterns = criteria.map(({ id, keywords }) => ({ id, pattern: ter
 const allTerms = termPattern([...new Set([...defaultKeywords, ...criteria.flatMap(({ keywords }) => keywords)])]);
 const minimumCharacters = 50;
 
-// Groups crawl results by municipality, newest crawl first. Incremental crawls
-// skip unchanged pages, so older crawls fill in what a newer one did not fetch.
-// The same text under several URLs (UI query parameters, encodings) is kept once.
+// Groups crawl results by municipality. The same URL, or the same text under
+// several URLs (UI query parameters, encodings), is kept once: the first seen.
 export function collectRecords(crawls) {
   const byMunicipality = new Map();
   const seen = new Set();
