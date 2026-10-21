@@ -204,3 +204,18 @@ test('a run stops when the quota is used up and continues later with missingOnly
   assert.deepEqual(second.municipalities.map(({ id, status }) => [id, status]), [['malmo', 'already_classified'], ['lund', 'classified'], ['ystad', 'classified']]);
   await assert.rejects(service.classify({ missingOnly: 'yes' }), { status: 400 });
 });
+
+test('a model still overloaded after its retries is tried last on the next requests', async () => {
+  const { createGeminiClient } = await import('../classifier/gemini.js');
+  const calls = [];
+  const ai = { models: { async generateContent({ model }) {
+    calls.push(model);
+    if (model === 'busy') throw Object.assign(new Error('high demand'), { status: 503 });
+    return { text: '{"ok":true}' };
+  } } };
+  const client = createGeminiClient({ apiKey: 'test', models: ['busy', 'spare'], attempts: 2, retryDelayMs: 1, ai });
+  await client.generateJson('first', {});
+  await client.generateJson('second', {});
+  assert.deepEqual(calls, ['busy', 'busy', 'spare', 'spare'], 'the second request skips the overloaded model');
+  assert.equal(client.model, 'spare');
+});

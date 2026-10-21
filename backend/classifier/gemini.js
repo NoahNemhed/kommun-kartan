@@ -29,10 +29,18 @@ export function quotaDetails(error) {
 // when one is used up for the day (or stays overloaded) the next is used.
 // Short rate limits and temporary server errors are retried.
 export function createGeminiClient({ apiKey = process.env.GEMINI_API_KEY, models = (process.env.GEMINI_MODEL || defaultModel).split(','),
-  attempts = 4, retryDelayMs = 10_000, ai = new GoogleGenAI({ apiKey }) } = {}) {
+  attempts = 4, retryDelayMs = 10_000, overloadCooldownMs = 15 * 60_000, ai = new GoogleGenAI({ apiKey }) } = {}) {
   if (!apiKey) throw new Error('Missing GEMINI_API_KEY. Add GEMINI_API_KEY=... to backend/.env.');
   const available = models.map((name) => name.trim()).filter(Boolean);
   const exhausted = new Map();
+  // A model still overloaded after its retries is tried last for a while, so
+  // each municipality does not wait for it again.
+  const overloadedUntil = new Map();
+  const candidates = () => {
+    const usable = available.filter((name) => !exhausted.has(name));
+    const cooling = (name) => (overloadedUntil.get(name) ?? 0) > Date.now();
+    return [...usable.filter((name) => !cooling(name)), ...usable.filter(cooling)];
+  };
 
   async function generate(model, prompt, schema) {
     for (let attempt = 1; ; attempt += 1) {
@@ -52,15 +60,16 @@ export function createGeminiClient({ apiKey = process.env.GEMINI_API_KEY, models
   }
 
   return {
-    get model() { return available.find((name) => !exhausted.has(name)) ?? available.at(-1); },
+    get model() { return candidates()[0] ?? available.at(-1); },
     async generateJson(prompt, schema) {
       let lastError;
-      for (const model of available.filter((name) => !exhausted.has(name))) {
+      for (const model of candidates()) {
         try {
           return { ...await generate(model, prompt, schema), [modelKey]: model };
         } catch (error) {
           if (error instanceof QuotaExhaustedError) exhausted.set(model, error);
-          else if (error.status !== 503) throw error;
+          else if (error.status === 503) overloadedUntil.set(model, Date.now() + overloadCooldownMs);
+          else throw error;
           lastError = error;
           console.error(`${error.message.slice(0, 120)} Trying the next model.`);
         }
