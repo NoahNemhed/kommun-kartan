@@ -9,6 +9,7 @@ import { createApp } from '../app.js';
 import { crawlMunicipality } from '../crawler/crawl.js';
 import { keywordMatches, normalizeCrawlUrl } from '../crawler/content.js';
 import { createCrawlService, validateCrawlOptions } from '../crawler/service.js';
+import { textPdf } from '../test-support/pdf-fixtures.js';
 
 async function listen(server) {
   server.listen(0, '127.0.0.1');
@@ -44,7 +45,8 @@ test('URL scope rejects external hosts, credentials, ports and documents', () =>
 test('input validation prevents arbitrary URLs and unbounded crawls', () => {
   const municipalities = [{ id: 'malmo' }];
   for (const input of [[], { municipalityIds: [] }, { municipalityIds: ['unknown'] }, { urls: ['http://localhost'] },
-    { maxDepth: -1 }, { maxPagesPerMunicipality: 1001 }, { keywords: [''] }, { keywords: [1] }]) {
+    { maxDepth: -1 }, { maxPagesPerMunicipality: 100001 }, { keywords: [''] }, { keywords: [1] },
+    { since: '2025-02-30' }, { maxConcurrentSites: 0 }, { maxPdfsPerAiPage: 6 }]) {
     assert.throws(() => validateCrawlOptions(input, municipalities), { status: 400 });
   }
   assert.deepEqual(validateCrawlOptions({ keywords: [' AI ', 'AI'], maxDepth: 0 }, municipalities).keywords, ['AI']);
@@ -54,7 +56,7 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   const dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'kommun-crawler-test-'));
   t.after(() => rm(dataDirectory, { recursive: true, force: true }));
   const requests = [];
-  const pdfBytes = Buffer.from('%PDF-1.4\nSynthetic AI policy fixture\n%%EOF');
+  const pdfBytes = await textPdf();
   const fixture = createServer((req, res) => {
     requests.push(req.url);
     if (req.url === '/robots.txt') {
@@ -127,6 +129,13 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   assert.equal(pdf.sourcePageUrl, `${sourceUrl}/article`);
   assert.equal(pdf.publishedAt, null);
   assert.equal(pdf.sourcePagePublishedAt, '2026-10-01');
+  const pdfResults = await (await fetch(`${apiUrl}${started.statusUrl}/pdfs`)).json();
+  assert.equal(pdfResults.pdfs.length, 1);
+  assert.equal(pdfResults.pdfs[0].documentId, pdf.id);
+  assert.equal(pdfResults.pdfs[0].pages[0].method, 'text');
+  assert.equal(pdfResults.blockedPdfs.length, 1);
+  assert.equal(pdfResults.blockedPdfs[0].name, 'AI rapport');
+  assert.equal(pdfResults.blockedPdfs[0].code, 'robots_disallowed');
   assert.ok(pdf.collectedAt);
   assert.match(pdf.sha256, /^[a-f0-9]{64}$/);
   assert.ok(documents.some(({ id }) => id === results[0].documentId));

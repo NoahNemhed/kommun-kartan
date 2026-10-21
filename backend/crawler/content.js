@@ -37,8 +37,8 @@ export function keywordMatches(text, keywords) {
     // Unicode boundaries prevent "AI" matching "mail" or Swedish words.
     // Hyphenated expressions such as "AI-baserad" still match.
     const regex = new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegex(keyword)}(?![\\p{L}\\p{N}_])`, 'giu');
-    const match = regex.exec(text);
-    return match ? [{ keyword, index: match.index }] : [];
+    const matches = [...text.matchAll(regex)];
+    return matches.length ? [{ keyword, index: matches[0].index, count: matches.length }] : [];
   });
 }
 
@@ -66,6 +66,7 @@ export function extractArticle($, keywords) {
     title,
     publishedAt,
     matchedKeywords: matches.map(({ keyword }) => keyword),
+    score: matches.reduce((sum, { count }) => sum + count, 0),
     snippets,
     text: fullText.slice(0, 50_000),
     textTruncated: fullText.length > 50_000,
@@ -74,7 +75,8 @@ export function extractArticle($, keywords) {
 
 const nonHtmlFile = /\.(?:pdf|docx?|xlsx?|pptx?|zip|rar|7z|png|jpe?g|gif|webp|svg|ico|mp[34]|wav|css|js|xml|json|csv|ics|eps)(?:$|\/)/i;
 
-export const isDocumentUrl = (value) => /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf)(?:$|[?#])/i.test(value);
+export const isPdfUrl = (value) => /pdf(?:-\d+)?(?:$|[?#])/i.test(value);
+export const isDocumentUrl = (value) => isPdfUrl(value) || /\.(?:docx?|xlsx?|pptx?|odt|ods|odp|rtf)(?:$|[?#])/i.test(value);
 
 export function normalizeCrawlUrl(value, baseUrl, allowedHosts, allowDocuments = false) {
   try {

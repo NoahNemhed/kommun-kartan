@@ -7,6 +7,7 @@ import { defaultKeywords } from './content.js';
 import { municipalities as configuredMunicipalities, validateSkaneRegistry } from './municipalities.js';
 import { storeDocument } from './documents.js';
 import { buildCoverageReport } from './coverage.js';
+import { parseSince } from './discovery.js';
 
 export class ApiError extends Error {
   constructor(status, message) {
@@ -15,12 +16,13 @@ export class ApiError extends Error {
   }
 }
 
-const defaults = { maxPagesPerMunicipality: 100, maxDepth: 4, maxDocumentsPerMunicipality: 20 };
+const defaults = { maxPagesPerMunicipality: null, maxPagesPerSite: 2000, maxDepth: 10,
+  maxDocumentsPerMunicipality: 1000, maxConcurrentSites: 4, maxPdfsPerAiPage: 5, since: '2025-01-01', ocr: true };
 const jobIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 export function validateCrawlOptions(input, municipalities) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ApiError(400, 'Expected a JSON object.');
-  const allowedFields = ['municipalityIds', 'keywords', 'maxPagesPerMunicipality', 'maxDepth', 'maxDocumentsPerMunicipality'];
+  const allowedFields = ['municipalityIds', 'keywords', ...Object.keys(defaults), 'limit'];
   if (Object.keys(input).some((key) => !allowedFields.includes(key))) throw new ApiError(400, `Allowed fields: ${allowedFields.join(', ')}.`);
   const municipalityIds = input.municipalityIds ?? municipalities.map(({ id }) => id);
   if (!Array.isArray(municipalityIds) || !municipalityIds.length
@@ -32,28 +34,41 @@ export function validateCrawlOptions(input, municipalities) {
     || keywords.some((keyword) => typeof keyword !== 'string' || !keyword.trim() || keyword.length > 80)) {
     throw new ApiError(400, 'keywords must contain 1–50 non-empty strings, each at most 80 characters.');
   }
-  const maxPagesPerMunicipality = input.maxPagesPerMunicipality ?? defaults.maxPagesPerMunicipality;
+  if (input.limit !== undefined && input.maxPagesPerMunicipality !== undefined && input.limit !== input.maxPagesPerMunicipality) {
+    throw new ApiError(400, 'limit and maxPagesPerMunicipality must agree when both are provided.');
+  }
+  const maxPagesPerMunicipality = input.limit ?? input.maxPagesPerMunicipality ?? defaults.maxPagesPerMunicipality;
   const maxDepth = input.maxDepth ?? defaults.maxDepth;
   const maxDocumentsPerMunicipality = input.maxDocumentsPerMunicipality ?? defaults.maxDocumentsPerMunicipality;
-  if (!Number.isInteger(maxDocumentsPerMunicipality) || maxDocumentsPerMunicipality < 0 || maxDocumentsPerMunicipality > 100) {
-    throw new ApiError(400, 'maxDocumentsPerMunicipality must be an integer between 0 and 100.');
+  if (!Number.isInteger(maxDocumentsPerMunicipality) || maxDocumentsPerMunicipality < 0 || maxDocumentsPerMunicipality > 10000) {
+    throw new ApiError(400, 'maxDocumentsPerMunicipality must be an integer between 0 and 10000.');
   }
-  if (!Number.isInteger(maxPagesPerMunicipality) || maxPagesPerMunicipality < 1 || maxPagesPerMunicipality > 1000) {
-    throw new ApiError(400, 'maxPagesPerMunicipality must be an integer between 1 and 1000.');
+  if (maxPagesPerMunicipality !== null && (!Number.isInteger(maxPagesPerMunicipality) || maxPagesPerMunicipality < 1 || maxPagesPerMunicipality > 100000)) {
+    throw new ApiError(400, 'maxPagesPerMunicipality/limit must be null or an integer between 1 and 100000.');
   }
   if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 10) throw new ApiError(400, 'maxDepth must be an integer between 0 and 10.');
+  const extra = {};
+  for (const [key, min, max] of [['maxPagesPerSite', 1, 2000], ['maxConcurrentSites', 1, 16], ['maxPdfsPerAiPage', 0, 5]]) {
+    extra[key] = input[key] ?? defaults[key];
+    if (!Number.isInteger(extra[key]) || extra[key] < min || extra[key] > max) throw new ApiError(400, `${key} must be an integer between ${min} and ${max}.`);
+  }
+  if (input.ocr !== undefined && typeof input.ocr !== 'boolean') throw new ApiError(400, 'ocr must be a boolean.');
+  try { extra.since = parseSince(input.since ?? defaults.since); }
+  catch (error) { throw new ApiError(400, error.message); }
   return {
     municipalityIds: [...new Set(municipalityIds)],
     keywords: [...new Set(keywords.map((keyword) => keyword.normalize('NFC').trim()))],
     maxPagesPerMunicipality,
     maxDepth,
     maxDocumentsPerMunicipality,
+    ...extra,
+    ocr: input.ocr ?? defaults.ocr,
   };
 }
 
 function summary(job) {
-  const { results, documents, pages, ...rest } = job;
-  return { ...rest, resultCount: results.length, documentCount: documents?.length ?? 0 };
+  const { results, documents, pages, pdfs, ...rest } = job;
+  return { ...rest, resultCount: results.length, documentCount: documents?.length ?? 0, pdfCount: pdfs?.length ?? 0 };
 }
 
 export async function createCrawlService({
@@ -131,6 +146,29 @@ export async function createCrawlService({
             municipality,
             options: job.options,
             onDocument: recordDocument,
+            async onPdf(pdf) {
+              const id = createHash('sha256').update(`${municipality.municipalityCode}:${pdf.url}`).digest('hex');
+              const record = { ...pdf, id, municipalityId: municipality.id, municipalityCode: municipality.municipalityCode,
+                municipalityName: municipality.name, reviewStatus: 'unreviewed', type: 'pdf' };
+              job.pdfs.push(record);
+              progress.pdfsRead += 1;
+              if (pdf.matchedKeywords.length) { job.results.push(record); progress.resultCount += 1; }
+              await save(job);
+            },
+            async onBlockedPdf(pdf) {
+              job.blockedPdfs.push({ ...pdf, municipalityId: municipality.id, municipalityCode: municipality.municipalityCode });
+              await save(job);
+            },
+            async onDuplicatePdf(pdf) {
+              job.duplicatePdfs.push({ ...pdf, municipalityId: municipality.id });
+              await save(job);
+            },
+            async onSite(site) {
+              const index = job.sites.findIndex((entry) => entry.host === site.host && entry.municipalityId === municipality.id);
+              const record = { ...site, municipalityId: municipality.id, municipalityCode: municipality.municipalityCode };
+              if (index < 0) job.sites.push(record); else job.sites[index] = record;
+              await save(job);
+            },
             async onPage(article, archive, observation) {
               if (archive) article.documentId = await recordDocument(archive);
               job.pagesCrawled += 1;
@@ -208,6 +246,10 @@ export async function createCrawlService({
         results: [],
         documents: [],
         pages: [],
+        pdfs: [],
+        blockedPdfs: [],
+        duplicatePdfs: [],
+        sites: [],
         municipalities: options.municipalityIds.map((id) => ({
           id,
           municipalityCode: municipalities.find((municipality) => municipality.id === id).municipalityCode,
@@ -220,6 +262,7 @@ export async function createCrawlService({
           robotsSkipped: 0,
           resultCount: 0,
           documentCount: 0,
+          pdfsRead: 0,
         })),
       };
       activeJob = job;
@@ -260,6 +303,10 @@ export async function createCrawlService({
     },
     async coverage(id) {
       return buildCoverageReport(await readJob(id), municipalities);
+    },
+    async pdfs(id) {
+      const job = await readJob(id);
+      return { id, status: job.status, pdfs: job.pdfs ?? [], blockedPdfs: job.blockedPdfs ?? [], duplicatePdfs: job.duplicatePdfs ?? [] };
     },
   };
 }

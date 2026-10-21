@@ -1,6 +1,6 @@
-# Kommun-kartan backend
+﻿# Kommun-kartan crawler backend
 
-Express + Crawlee in JavaScript. Requires Node.js 22 or newer.
+Express + Crawlee in JavaScript. Requires Node.js **22.3 or newer**.
 
 ```sh
 cd backend
@@ -8,193 +8,209 @@ npm install
 npm start
 ```
 
-The server listens on port `3000`. Set `PORT` to override it. Use `npm run dev`
-for automatic restarts and `npm test` for the offline integration tests.
+The API listens on `PORT` (default `3000`). Use `npm run dev` for automatic
+restarts. The backend stores JSON and archived originals locally; database and
+AI-model integrations are separate from this collection pipeline.
 
-## Start a crawl
+## Run a crawl
 
-Use the Express API below, or run the same pipeline directly from `backend`:
+Start with a bounded run:
 
 ```sh
-npm run crawl -- --municipality malmo,lund --max-pages 20 --max-depth 3
+npm run crawl -- --municipality malmo --since=2025 --limit=200 --concurrency=4
 ```
 
-Omit `--municipality` to crawl all 33 configured municipalities. Each saved job
-includes per-municipality progress, page counts, matches and errors. Run one
-backend/CLI process at a time against the same data directory.
+For a full discovery run, omit `--limit`:
 
-Run these commands in a second PowerShell terminal while the server is running:
+```sh
+npm run crawl -- --municipality malmo --since=2023
+```
+
+`--municipality` accepts comma-separated IDs, such as `malmo,lund`. Omit it to
+process all 33 configured Skåne municipalities. Municipalities run sequentially;
+each municipality's discovered sites run in parallel. `www.` and the bare host
+count as one site. Run one backend/CLI process against the same data directory.
+The CLI prints active sites, page/PDF counts and blocked PDF counts.
+
+Other CLI options:
+
+- `--max-site-pages=2000`: link-following cap per site without a large sitemap.
+- `--max-documents=1000`: maximum selected binary downloads per municipality.
+- `--max-depth=10`: maximum link depth within a site; sitemap URLs start at depth 0.
+- `--no-ocr`: disable OCR, with affected PDF pages marked `ocr_disabled`.
+- `--max-pages`: legacy alias for the HTML `--limit` budget.
+
+## How collection works
+
+1. Fetch each site's robots.txt. Read its advertised sitemap(s), or try
+   `/sitemap.xml` if none are advertised. Sitemap indexes and gzip files are
+   supported. AI-looking URLs go first, including Swedish ASCII slugs such as
+   `maskininlarning` and `artificiell-intelligens`.
+2. Discover municipal subdomains from page links and sitemap URLs. Each site
+   gets its own Crawlee crawler, with up to four active sites by default.
+   A newly discovered site starts while existing crawlers are still running.
+3. Use sitemap URLs for sites with at least 100 sitemap entries. Smaller sites
+   also follow links, up to 2,000 HTML attempts per site by default. Large sites
+   have a budget based on their sitemap size. Sitemap discovery is bounded to
+   20 files, three index levels and 50,000 URLs per site; truncation is reported.
+4. Skip URLs with an explicit path date before `--since` (default 2025-01-01).
+   Undated URLs remain eligible. A year-only path is not assigned an invented
+   month/day. Sitemap modification dates are not treated as publication dates.
+5. Save matching HTML as cleaned JSON plus an original HTML snapshot. Keywords
+   include AI, artificiell intelligens, maskininlärning, språkmodell, ChatGPT,
+   Copilot and chattbot. The full configurable list is returned by the config
+   endpoint. Matching uses Unicode word boundaries, so `mail` does not match AI.
+6. Deliberately select PDFs when the URL or name mentions an AI keyword, or when
+   the PDF is among at most five neutral PDF attachments on an AI-matching page.
+   A neutral PDF on an unrelated page is not selected. Names use `name`, not
+   Crawlee's reserved `label`. Meeting portal forms such as `...pdf?downloadMode=open`
+   and `...pdf-50392` are recognized.
+7. Queue AI-named PDFs ahead of HTML as soon as they are discovered, in parallel
+   per site. Defer neutral attachments until HTML discovery finishes, reserving
+   the document budget for AI-named PDFs first. The HTML `--limit` never consumes
+   the document budget. Open/download URL variants are
+   deduplicated, and identical PDF bytes are not parsed or OCR'd twice.
+8. Extract PDF text page by page. Pages with fewer than 30 non-whitespace text
+   characters are rendered and OCR'd with Swedish + English Tesseract. The
+   original OCR text is retained, including possible recognition mistakes.
+   Only one OCR worker runs at a time to bound memory use.
+
+Word, Excel, PowerPoint, OpenDocument and RTF attachments can still be archived
+when explicitly selected from relevant pages. Only PDFs receive text extraction.
+
+## Rate limits, scope and blocked files
+
+Requests start at most once per second **per site**. Bare/`www` aliases share a
+pacing budget; other subdomains have independent budgets. Longer robots.txt
+`Crawl-delay` and HTTP `Retry-After` values take precedence. There is no extra
+Crawlee delay or requests-per-minute setting that can stall the queue.
+
+Robots rules are checked separately per origin for HTML, sitemaps, documents and
+redirects. Unverifiable robots.txt stops access; a 404/410 means no rules were
+published. Transient requests get at most two retries with exponential backoff.
+Permanent failures and bot challenges are recorded without attempts to bypass them.
+
+Selected PDFs that cannot be accessed due to robots, authorization, challenges
+or rate limiting are listed under `blockedPdfs` with their URL, `name`, reason
+and available HTTP metadata. They are not text-extracted. Use that list for
+manual follow-up; a blocked document is not evidence of no AI activity.
+
+Each configured municipal domain includes its subdomains, including nested
+subdomains. Separate domains belonging to municipal companies or vendors are
+not automatically included. Redirects to unrelated hosts are rejected before
+access. IP addresses and custom ports remain restricted to the configured scope.
+
+## Express API
+
+Start a background job from PowerShell:
 
 ```powershell
 $body = @{
   municipalityIds = @('malmo')
-  maxPagesPerMunicipality = 20
-  maxDepth = 3
+  since = '2025'
+  limit = 200
+  maxConcurrentSites = 4
 } | ConvertTo-Json
-
 $job = Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/crawls `
   -ContentType 'application/json' -Body $body
-
-# Repeat to check progress until status changes from 'running'.
 Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)"
-
-# Matching pages are available while the crawl runs and after it finishes.
-$results = Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)/results"
-$results.results | Select-Object municipalityName, title, url, matchedKeywords
+Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)/results"
+Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)/pdfs"
 ```
 
-`POST /api/crawls` returns HTTP `202` immediately with the job ID, status URL,
-and results URL. Only one crawl runs at a time; a second start returns `409`.
-Crawls run inside the backend process; no Apify account or external worker is required.
+A start returns HTTP `202` with a job ID and status/results URLs. One job runs at
+a time; another start returns `409`. All input fields are optional:
 
-All request fields are optional:
-
-| Field | Default | Allowed values |
+| Field | Default | Values |
 | --- | --- | --- |
-| `municipalityIds` | All configured municipalities | Non-empty list of configured IDs |
-| `maxPagesPerMunicipality` | `100` | Integer, `1`–`1000` |
-| `maxDepth` | `4` | Integer, `0`–`10`; seed pages have depth `0` |
-| `maxDocumentsPerMunicipality` | `20` | Integer, `0`–`100`; linked binary documents, in addition to HTML snapshots |
-| `keywords` | Swedish/English AI keyword list | `1`–`50` strings, at most `80` characters each |
+| `municipalityIds` | All 33 configured IDs | Non-empty list of known IDs |
+| `since` | `2025-01-01` | Year or valid `YYYY-MM-DD` |
+| `limit` / `maxPagesPerMunicipality` | `null` | HTML attempts only; `1`–`100000`, or no global cap |
+| `maxPagesPerSite` | `2000` | Small-site link-following cap, `1`–`2000` |
+| `maxConcurrentSites` | `4` | Parallel site crawlers, `1`–`16` |
+| `maxDepth` | `10` | `0`–`10` |
+| `maxDocumentsPerMunicipality` | `1000` | Selected binary downloads, `0`–`10000` |
+| `maxPdfsPerAiPage` | `5` | Neutral PDFs per matching page, `0`–`5` |
+| `keywords` | Built-in Swedish/English AI terms | `1`–`50` strings, max 80 characters each |
+| `ocr` | `true` | Enable OCR for sparse-text PDF pages |
 
-Custom `keywords` replace the defaults. The defaults include AI, artificiell
-intelligens, generativ AI, maskininlärning, språkmodeller, ChatGPT, Copilot, and
-AI policy/strategy/project terms. Generic AI matches also capture discussions
-about AI usage, future plans, governance, education, and other AI topics.
-Matching is case-insensitive and uses Unicode word boundaries so `AI` does not
-match inside `mail` or `Thailand`.
-
-## Endpoints
+Custom keywords replace the defaults. If both global limit aliases are supplied,
+their values must agree. Failed HTML attempts and retries share the same page
+reservation; sitemap/robots requests and PDFs are excluded from the HTML budget.
 
 | Method | Path | Response |
 | --- | --- | --- |
-| GET | `/` | API welcome message |
-| GET | `/health` | `{ "status": "ok" }` |
-| GET | `/api/crawler/config` | Municipalities, seed URLs, default keywords and limits |
-| POST | `/api/crawls` | Start a background crawl |
-| GET | `/api/crawls` | Saved crawl summaries, newest first |
-| GET | `/api/crawls/:id` | Status, options, page/match counts and errors |
-| GET | `/api/crawls/:id/results` | `{ id, status, results: [...] }` |
-| GET | `/api/crawls/:id/documents` | Archived document metadata |
+| GET | `/`, `/health` | Welcome / health check |
+| GET | `/api/crawler/config` | Municipality registry, keywords and defaults |
+| POST | `/api/crawls` | Start a background job |
+| GET | `/api/crawls` | Saved job summaries |
+| GET | `/api/crawls/:id` | Status, site progress, counts, errors and blocked PDFs |
+| GET | `/api/crawls/:id/results` | Matching HTML and PDF source records |
+| GET | `/api/crawls/:id/pdfs` | Extracted PDFs, `blockedPdfs`, `duplicatePdfs` |
+| GET | `/api/crawls/:id/documents` | Archived original metadata |
 | GET | `/api/crawls/:id/documents/:documentId/download` | Download an archived original |
-| GET | `/api/crawls/:id/coverage` | All-33 coverage, collected source pages and missing/blocked municipalities |
+| GET | `/api/crawls/:id/coverage` | All-33 coverage with successful HTML source URLs |
 
-Statuses are `running`, `completed`, `completed_with_errors`, `failed`, and
-`interrupted`. `completed` means the configured queue, depth, or page budget
-finished; it does not mean the whole municipality website was searched.
-Robots exclusions are counted separately. Failed pages include their URL and
-error message, and remaining municipalities continue after a site fails.
+## JSON, originals and OCR
 
-## Results and storage
+Job manifests live at `data/crawls/<job-id>.json`. Matching originals live in
+`data/crawls/<job-id>/documents/`. JSON includes `results`, `pdfs`, `blockedPdfs`,
+`duplicatePdfs`, `sites`, successful page observations and errors.
 
-Each matching page includes a stable source `id`, municipality ID/code/name,
-URL, title, `publishedAt` when exposed in page metadata or a `time` element,
-`crawledAt`, `matchedKeywords`, excerpts in `snippets`, and cleaned page `text`.
-Text is capped at 50,000 characters, with `textTruncated` indicating truncation.
-Publication dates are raw source values and may need review; crawl time is
-recorded separately. Navigation, scripts and other common boilerplate are removed.
+Each extracted PDF includes `name`, source URL, referring page, SHA-256, text,
+per-page text and extraction method, OCR page count, keyword score and snippets.
+The `score` counts matching keyword occurrences; it is not an importance or
+confidence score. Results remain `reviewStatus: "unreviewed"` and do not change
+Android evidence or index scores automatically.
 
-Results have `reviewStatus: "unreviewed"`: keyword hits are candidate sources,
-not verified evidence of municipal AI adoption. They are not automatically
-added to the Android app's assets, criteria, or index scores.
+Missing publication dates stay null. A referring page's date is stored separately
+as `sourcePagePublishedAt`. HTML text is capped at 50,000 characters; combined
+PDF text at 1,000,000 characters. PDF parsing covers at most 500 pages. Truncation
+and OCR failures are flagged, and sparse pages with disabled/failed OCR make
+`extractionComplete` false. Responses above 20 MiB are stopped while streaming.
 
-Jobs and partial results are saved after each page under `backend/data/crawls/`,
-which Git ignores. They survive server restarts. A job running when the backend
-stops becomes `interrupted` on startup; start a new job to crawl again. Request
-queues are isolated per municipality/run, so repeat crawls fetch pages again.
-The service is designed for one backend process with local disk storage.
+OCR language data is downloaded on first use and cached in `data/ocr/`.
+`OCR_LANG_PATH` can point to a pre-provisioned language-data directory or URL.
+No external OCR service receives document images. Files and JSON can contain
+names and other personal data; choose retention and access rules for your deployment.
+The code does not automatically redact people from source material.
 
-Matching HTML pages are archived, along with linked PDF, Word, Excel,
-PowerPoint, OpenDocument and RTF files. A document link qualifies when its URL
-or label matches an AI keyword, or it appears on a matching page. Downloads
-use a separate bounded queue after each site's HTML crawl. Originals live in
-`data/crawls/<job-id>/documents/`; the JSON manifest records source/final URLs,
-referring page, raw publication date when available, collection timestamp,
-MIME type, byte count and SHA-256. Stored files are limited to 20 MiB each.
-HTML snapshots count separately from `maxDocumentsPerMunicipality`.
-Missing publication dates remain null. A referring page's date is stored as
-`sourcePagePublishedAt`, separately from the document's own `publishedAt`.
-Binary document contents are not yet
-text-extracted; their AI relevance is inferred from the linking page or label.
+Data is Git-ignored and survives local server restarts. Interrupted jobs retain
+partial results and are marked interrupted; they must be started again. A Render
+deployment needs persistent storage for these directories.
 
-## Municipalities and crawl scope
-
-The configuration includes **all 33 Skåne municipalities**, with the same
-four-digit codes used by the Android app. Official websites come from
-[Skånes Kommuner's membership directory](https://skaneskommuner.se/skanes-kommuner/vara-medlemmar/)
-(reviewed 2026-10-21). Edit
-[`crawler/municipalities.js`](crawler/municipalities.js) to update website URLs,
-allowed hosts or AI landing pages. Startup validates the registry against an
-independent list of all 33 Skåne codes, preventing silent omissions/duplicates.
-
-Use real municipal websites and AI/digitalisation landing pages where available.
-Restart the server after changing the configuration. Malmö also starts at its
-[official AI landing page](https://malmo.se/Sa-arbetar-vi-med.../IT-och-digitalisering/AI---artificiell-intelligens.html).
-
-Starting with the configured seed pages, the crawler automatically follows links
-to each municipal domain and its subdomains, including nested subdomains. For
-example, `malmo.se` includes `pedagog.malmo.se` and `malmodelar.malmo.se`; no
-individual subdomain entries are needed in `allowedHosts`. A configured `www`
-host is treated as an alias of its bare domain. Subdomains are discovered from
-page links and redirects; their names are not guessed. Unrelated domains such
-as `notmalmo.se` or `malmo.se.example.org` are excluded. IP addresses remain
-exact matches and custom ports remain restricted to the configured seed ports.
-This scope applies to HTML, document downloads and redirects. Arbitrary URLs
-cannot be submitted through the API.
-AI-related links discovered on a page are queued first; links from pages without
-AI keywords are also followed. Tracking parameters/fragments are removed and
-duplicate URLs are skipped.
-
-It uses [Crawlee's CheerioCrawler](https://crawlee.dev/js/api/cheerio-crawler/class/CheerioCrawler)
-with a shared HTTP policy for `KommunKartanBot`, one request at a time, at least
-two seconds between requests, a 30-request/minute crawler limit, two retries, and
-a bounded queue. The shared policy covers HTML, robots.txt, binary downloads,
-retries, and redirects, including across bare/`www` host aliases. It honors a
-longer robots.txt `Crawl-delay`. Robots rules are cached separately per origin for
-the run, so each discovered subdomain gets its own robots.txt check. Request
-pacing is shared across the municipality's domain and subdomains.
-If robots.txt cannot be verified, page access stops for that origin; a 404/410
-robots response is treated as no rules. Disallowed URLs are counted separately.
-Redirect destinations are checked against scope and robots before they are fetched.
-Streamed responses are aborted above 20 MiB, including decompressed data.
-
-## Failed and blocked pages
-
-Transient network failures, HTTP 408/429 and 5xx responses get at most two
-retries, with exponential backoff and `Retry-After` honored (seconds or HTTP
-date). A long cooldown prevents early access even if the attempt times out.
-Permanent HTTP failures such as 403/404 are not retried. Bot challenge pages
-are recorded without treating them as collected content or attempting a bypass.
-Errors include a category, URL, timestamp, HTTP status when available and attempt
-count. Other municipalities continue when one site fails. Per-municipality
-status distinguishes `blocked`, `failed`, `empty`, `completed`, and
-`completed_with_errors`; a robots exclusion never counts as a collected page.
-
-## Verify coverage of all 33 municipalities
+## Validation and known gaps
 
 ```sh
-# Small LIVE crawl: up to 3 HTML pages and 2 linked documents per municipality.
-# Writes reports/latest-coverage.json and saves originals under data/crawls/.
+npm test
+npm run verify:ocr
 npm run audit:collection
-
-# Recheck a saved run without accessing municipality websites.
 npm run verify:coverage -- <job-id>
 ```
 
-`verify:coverage` uses the latest saved job when no ID is supplied. It exits `1`
-unless every configured municipality has at least one recorded successful HTML
-page. A run limited to a subset therefore cannot claim all-33 coverage.
-Coverage includes source URLs and crawl timestamps; AI matches and archived
-documents are separate counts. Zero matches do not prove a municipality has no
-AI projects. Blocked, failed, interrupted, and unrequested sites remain visible.
-Older jobs without per-page observations are reported as unverified.
+`npm test` is offline and uses synthetic websites/documents. `verify:ocr` creates
+synthetic text/scanned PDFs, renders PNGs under `data/verification/`, and runs the
+real OCR engine; first use needs access to language-data downloads. Development
+dependencies are required for this diagnostic command.
 
-The seven ticket branches are stacked in order AP-70 through AP-76. Each adds
-its own ticket's changes on top of the preceding feature branch; review and
-merge in that order. No main-branch push or pull is part of this workflow.
+`audit:collection` is a small LIVE run across all 33 municipalities. It writes
+`reports/latest-coverage.json`. The coverage checker exits `1` if any municipality
+has no recorded successful HTML page. Coverage is independent of AI matches:
+zero matches do not establish that a municipality has no AI projects.
 
-This version extracts **server-rendered HTML** and downloads linked documents.
-It does not execute page JavaScript, text-extract PDF/Office documents, crawl login areas, discover unlinked
-pages, or guarantee exhaustive coverage. Municipal policy documents often use
-PDFs; those require a separate document extraction step. A low page budget can
-miss relevant pages even when they exist.
+The [official municipality directory](https://skaneskommuner.se/skanes-kommuner/vara-medlemmar/)
+provides the registry URLs, checked against the app's 33 municipality codes.
+Edit `crawler/municipalities.js` to update municipal hosts or seed pages.
+
+The crawler does not execute page JavaScript, enter login areas, discover
+unlinked subdomain names or follow municipal companies on separate domains.
+Neutral meeting documents outside the five-attachment selection may contain AI
+material and still be missed. Use `--since=2023` to include older archive URLs.
+
+Malmö's public education site points its city-wide AI guidance to **Komin**, the
+municipal intranet. Finding that reference does not mean protected guidance
+content was collected. See the [official article and its guidance links](https://pedagog.malmo.se/bloggposter/ai-i-klassrummet-det-sager-forskningen/).
+
+Runtime depends on discovered sites, sitemap size, rate limits and OCR. The
+software does not assume that a full Malmö crawl is running or promise a fixed
+three-hour completion time. Use the job status/site progress to inspect an actual run.

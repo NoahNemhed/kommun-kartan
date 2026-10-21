@@ -5,6 +5,8 @@ import robotsParser from 'robots-parser';
 import { maxDocumentBytes } from './documents.js';
 import { httpFailure, retryAfterMillis } from './failures.js';
 import { isMunicipalHost } from './scope.js';
+// www and its bare hostname share a pacing budget.
+const hostKey = (value) => new URL(value).host.replace(/^www\./, '');
 
 export const botName = 'KommunKartanBot';
 export class CrawlPolicyError extends NonRetryableError {
@@ -14,14 +16,12 @@ export class CrawlPolicyError extends NonRetryableError {
 // One policy instance is shared by HTML, documents, redirects and retries.
 // Native fetch uses manual redirects so each destination is checked BEFORE access.
 export class MunicipalHttpClient {
-  constructor(municipality, { delayMs = 2000 } = {}) {
+  constructor(municipality, { delayMs = 1000 } = {}) {
     this.hosts = municipality.allowedHosts;
     this.ports = new Set(municipality.startUrls.map((url) => new URL(url).port));
     this.delayMs = delayMs;
-    this.nextRequestAt = 0;
-    this.lastRequestAt = 0;
     this.robots = new Map();
-    this.consecutiveFailures = 0;
+    this.rates = new Map();
   }
 
   checkScope(value) {
@@ -33,11 +33,24 @@ export class MunicipalHttpClient {
     return url;
   }
 
-  async throttle(signal) {
-    const wait = this.nextRequestAt - Date.now();
-    if (wait > 0) await sleep(wait, undefined, { signal });
-    this.lastRequestAt = Date.now();
-    this.nextRequestAt = this.lastRequestAt + this.delayMs;
+  rate(value) {
+    const key = hostKey(value);
+    if (!this.rates.has(key)) this.rates.set(key, { delayMs: this.delayMs, nextRequestAt: 0, lastRequestAt: 0, failures: 0, tail: Promise.resolve() });
+    return this.rates.get(key);
+  }
+
+  async throttle(signal, url) {
+    const rate = this.rate(url);
+    const previous = rate.tail;
+    let release;
+    rate.tail = new Promise((resolve) => { release = resolve; });
+    await previous;
+    try {
+      const wait = rate.nextRequestAt - Date.now();
+      if (wait > 0) await sleep(wait, undefined, { signal });
+      rate.lastRequestAt = Date.now();
+      rate.nextRequestAt = rate.lastRequestAt + rate.delayMs;
+    } finally { release(); }
   }
 
   async readBody(response, limit) {
@@ -55,7 +68,7 @@ export class MunicipalHttpClient {
     let url = new URL('/robots.txt', origin);
     for (let redirects = 0; redirects <= 5; redirects += 1) {
       this.checkScope(url);
-      await this.throttle(signal);
+      await this.throttle(signal, url);
       const response = await fetch(url, { redirect: 'manual', signal, headers: { 'user-agent': `${botName}/1.0` } });
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         await response.body?.cancel();
@@ -78,15 +91,16 @@ export class MunicipalHttpClient {
       const rules = robotsParser(`${origin}/robots.txt`, body.toString('utf8'));
       const crawlDelay = rules.getCrawlDelay(botName);
       if (Number.isFinite(crawlDelay) && crawlDelay > 0) {
-        this.delayMs = Math.max(this.delayMs, crawlDelay * 1000);
-        this.nextRequestAt = Math.max(this.nextRequestAt, this.lastRequestAt + this.delayMs);
+        const rate = this.rate(origin);
+        rate.delayMs = Math.max(rate.delayMs, crawlDelay * 1000);
+        rate.nextRequestAt = Math.max(rate.nextRequestAt, rate.lastRequestAt + rate.delayMs);
       }
       return rules;
     }
     throw new CrawlPolicyError('robots_unavailable', `Too many robots.txt redirects at ${origin}.`);
   }
 
-  async allowed(value, signal) {
+  async getRobots(value, signal = AbortSignal.timeout(30_000)) {
     const url = this.checkScope(value);
     if (!this.robots.has(url.origin)) this.robots.set(url.origin, this.loadRobots(url.origin, signal));
     let rules;
@@ -96,6 +110,12 @@ export class MunicipalHttpClient {
         statusCode: error.statusCode, retryAfter: error.retryAfter,
       });
     }
+    return rules;
+  }
+
+  async allowed(value, signal) {
+    const url = this.checkScope(value);
+    const rules = await this.getRobots(url, signal);
     if (rules.isAllowed(url.href, botName) === false) throw new CrawlPolicyError('robots_disallowed', `robots.txt disallows ${url.href}`);
     return url;
   }
@@ -105,7 +125,8 @@ export class MunicipalHttpClient {
     let url = await this.allowed(request.url, signal);
     const redirectUrls = [];
     for (let redirects = 0; redirects <= 5; redirects += 1) {
-      await this.throttle(signal);
+      await this.throttle(signal, url);
+      const rate = this.rate(url);
       let response;
       try {
         response = await fetch(url, {
@@ -113,8 +134,8 @@ export class MunicipalHttpClient {
           headers: { 'user-agent': `${botName}/1.0`, 'accept-language': 'sv-SE,sv;q=0.9,en;q=0.7' },
         });
       } catch (error) {
-        this.consecutiveFailures += 1;
-        this.nextRequestAt = Math.max(this.nextRequestAt, Date.now() + 1000 * 2 ** this.consecutiveFailures);
+        rate.failures += 1;
+        rate.nextRequestAt = Math.max(rate.nextRequestAt, Date.now() + 1000 * 2 ** Math.min(rate.failures, 6));
         const failure = new Error(error.message, { cause: error });
         failure.code = error.name?.includes('Timeout') ? 'timeout' : 'network_error';
         throw failure;
@@ -125,14 +146,14 @@ export class MunicipalHttpClient {
         const retryAfter = response.headers.get('retry-after');
         const failure = httpFailure(response.status, url.href, retryAfter);
         if (failure.retryable) {
-          this.consecutiveFailures += 1;
-          this.nextRequestAt = Math.max(this.nextRequestAt, Date.now() + Math.max(
-            retryAfterMillis(retryAfter), 1000 * 2 ** Math.min(this.consecutiveFailures, 6),
+          rate.failures += 1;
+          rate.nextRequestAt = Math.max(rate.nextRequestAt, Date.now() + Math.max(
+            retryAfterMillis(retryAfter), 1000 * 2 ** Math.min(rate.failures, 6),
           ));
         }
         throw failure;
       }
-      this.consecutiveFailures = 0;
+      rate.failures = 0;
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         await response.body?.cancel();
         const location = response.headers.get('location');
