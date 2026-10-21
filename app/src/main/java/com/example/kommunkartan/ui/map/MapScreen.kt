@@ -28,6 +28,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -59,6 +62,7 @@ import com.example.kommunkartan.ui.theme.Good
 import com.example.kommunkartan.ui.theme.Spacing
 import com.example.kommunkartan.ui.theme.Warning
 import com.example.kommunkartan.ui.methodology.MethodologyScreen
+import com.example.kommunkartan.ui.municipalities.MunicipalitiesTab
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.PI
@@ -69,13 +73,13 @@ import kotlin.math.cos
  * kept out of this screen until AP-13 through AP-16.
  */
 @Composable
-fun MapScreen(viewModel: MapViewModel = viewModel()) {
+fun MapScreen(viewModel: MapViewModel = viewModel(), onMunicipalityDetails: (String) -> Unit = {}) {
     val uiState = viewModel.uiState
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            BottomNavigation(
+            AppBottomNavigation(
                 selectedTab = uiState.selectedTab,
                 onTabSelected = viewModel::selectTab
             )
@@ -86,14 +90,17 @@ fun MapScreen(viewModel: MapViewModel = viewModel()) {
                 innerPadding = innerPadding,
                 uiState = uiState,
                 onQueryChanged = viewModel::updateSearchQuery,
-                onMunicipalitySelected = viewModel::selectMunicipality
+                onMunicipalitySelected = viewModel::selectMunicipality,
+                onMunicipalityDetails = onMunicipalityDetails
             )
+            1 -> MunicipalitiesTab(municipalities = uiState.municipalityScores, innerPadding = innerPadding)
             2 -> MethodologyScreen(innerPadding = innerPadding)
             else -> MapContent(
                 innerPadding = innerPadding,
                 uiState = uiState,
                 onQueryChanged = viewModel::updateSearchQuery,
-                onMunicipalitySelected = viewModel::selectMunicipality
+                onMunicipalitySelected = viewModel::selectMunicipality,
+                onMunicipalityDetails = onMunicipalityDetails
             )
         }
     }
@@ -104,7 +111,8 @@ private fun MapContent(
     innerPadding: androidx.compose.foundation.layout.PaddingValues,
     uiState: MapUiState,
     onQueryChanged: (String) -> Unit,
-    onMunicipalitySelected: (String) -> Unit
+    onMunicipalitySelected: (String) -> Unit,
+    onMunicipalityDetails: (String) -> Unit
 ) {
         LazyColumn(
             modifier = Modifier
@@ -121,6 +129,18 @@ private fun MapContent(
                     onQueryChanged = onQueryChanged
                 )
             }
+            if (uiState.searchQuery.isNotBlank()) {
+                val matches = uiState.municipalityScores.filter {
+                    it.municipalityName.contains(uiState.searchQuery.trim(), ignoreCase = true)
+                }
+                if (matches.isEmpty()) item { Text("Inga kommuner matchar sökningen.") }
+                items(matches, key = { "search-${it.municipalityCode.value}" }) { municipality ->
+                    TextButton(onClick = {
+                        onMunicipalitySelected(municipality.municipalityCode.value)
+                        onMunicipalityDetails(municipality.municipalityCode.value)
+                    }, modifier = Modifier.fillMaxWidth()) { Text(municipality.municipalityName) }
+                }
+            }
             item {
                 Text(
                     text = "Kartläggning av hur Skånes kommuner arbetar med AI – från styrdokument och piloter till medborgarnära tjänster och öppna data.",
@@ -132,7 +152,8 @@ private fun MapContent(
             item {
                 MapCard(
                     uiState = uiState,
-                    onMunicipalitySelected = onMunicipalitySelected
+                    onMunicipalitySelected = onMunicipalitySelected,
+                    onMunicipalityDetails = onMunicipalityDetails
                 )
             }
             item { Spacer(Modifier.height(Spacing.XLarge)) }
@@ -287,7 +308,8 @@ private fun StatCard(
 @Composable
 private fun MapCard(
     uiState: MapUiState,
-    onMunicipalitySelected: (String) -> Unit
+    onMunicipalitySelected: (String) -> Unit,
+    onMunicipalityDetails: (String) -> Unit
 ) {
     val selectedMunicipality = uiState.selectedMunicipality
     Card(
@@ -339,6 +361,12 @@ private fun MapCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             MapLegend()
+            selectedMunicipality?.let { municipality ->
+                OutlinedButton(
+                    onClick = { onMunicipalityDetails(municipality.municipalityCode.value) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Visa kommunanalys – ${municipality.municipalityName}") }
+            }
         }
     }
 }
@@ -571,47 +599,6 @@ private fun MapLegend() {
                         text = level.label,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BottomNavigation(selectedTab: Int, onTabSelected: (Int) -> Unit) {
-    val tabs = listOf("Karta", "Kommuner", "Metodik")
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outline)
-            .navigationBarsPadding()
-            .padding(vertical = Spacing.Small),
-        horizontalArrangement = Arrangement.SpaceEvenly
-    ) {
-        tabs.forEachIndexed { index, label ->
-            val selected = selectedTab == index
-            Column(
-                modifier = Modifier
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(CornerRadius.Medium))
-                    .clickable { onTabSelected(index) }
-                    .padding(horizontal = Spacing.Large, vertical = Spacing.XSmall),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (selected) {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = Spacing.XSmall)
-                            .width(20.dp)
-                            .height(2.dp)
-                            .background(MaterialTheme.colorScheme.onSurface)
                     )
                 }
             }
