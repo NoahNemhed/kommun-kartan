@@ -3,9 +3,16 @@ package com.example.kommunkartan
 import android.os.Bundle
 import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.kommunkartan.data.remote.LocalNetworkAccess
+import com.example.kommunkartan.ui.map.MapViewModel
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,7 +29,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             KommunkartanTheme {
-                KommunkartanApp(incomingLink, onLinkHandled = { incomingLink = null })
+                val map: MapViewModel = viewModel()
+                RequestLocalNetworkAccess(onGranted = map::loadMunicipalities)
+                KommunkartanApp(incomingLink, onLinkHandled = { incomingLink = null }, map = map)
             }
         }
     }
@@ -31,6 +40,18 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         incomingLink = intent.dataString
+    }
+}
+
+/** Asks for local-network access when the backend runs on the development machine. */
+@Composable
+private fun RequestLocalNetworkAccess(onGranted: () -> Unit) {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) onGranted()
+    }
+    LaunchedEffect(Unit) {
+        if (LocalNetworkAccess.isRequired(context)) launcher.launch(LocalNetworkAccess.PERMISSION)
     }
 }
 

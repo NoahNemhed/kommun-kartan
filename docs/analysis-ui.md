@@ -10,19 +10,16 @@ Deras OFL-licenser ligger i `assets/font_licenses`.
 
 ## Data
 
-- Totalpoäng och kommunregister kommer från den befintliga scorefilen.
-- Rang och snitt beräknas från hela registret; Malmö får rang 1, snitt 44 och
-  differens +44 med nuvarande data.
+- Totalpoäng och kriteriepoäng hämtas från backendens
+  `GET /api/app/municipalities` (Gemini-klassificeringarna i Firestore).
+- Rang och snitt beräknas från alla hämtade kommuner.
 - Grannar beräknas från befintlig GeoJSON med mockupens regel: minst två delade
   gränspunkter, avrundade till fem decimaler. Detta är inte en ny extern datakälla.
-- `src/debug/assets/municipality_criteria.json` innehåller uttryckligen märkta
-  demopoäng för alla 33 kommuner. De återger mockupens demonstrationsfördelning.
-  Malmös värden är 13/15, 16/20, 19/25, 20/20 och 20/20.
-- `src/main/assets/municipality_criteria.json` är tom. Releasebyggen får inga
-  konstruerade kriteriepoäng. Vid saknat underlag visas Saknas och –/max,
-  och ingen påhittad starkaste/svagaste dimension visas i sammanfattningen.
-- Demopoäng är inte källrelationer eller verifierad evidens. Källregistreringen
-  är fortsatt separat och använder endast uttryckliga samband.
+- Ett kriterium utan belagt underlag får 0 poäng i bedömningen. Saknas
+  kriteriedata helt visas Saknas och –/max, och ingen påhittad starkaste/svagaste
+  dimension visas i sammanfattningen.
+- `MunicipalityAnalysisUiTest` använder fasta testvärden; Malmös är 13/15,
+  16/20, 19/25, 20/20 och 20/20.
 
 ## Verifiering
 

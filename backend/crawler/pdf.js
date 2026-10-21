@@ -2,10 +2,12 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { keywordMatches } from './content.js';
+import { cleanText } from './text.js';
 
 // Scores per-page text. Also used for cached extractions, so a PDF parsed or
 // OCR'd once is scored again with the current keywords without re-reading it.
-export function summarizePdf({ pages, pageCount }, keywords) {
+export function summarizePdf({ pages: extractedPages, pageCount }, keywords) {
+  const pages = extractedPages.map((page) => ({ ...page, text: cleanText(page.text) }));
   const fullText = pages.map(({ text }) => text).join('\n\n');
   const matches = keywordMatches(fullText, keywords);
   return {

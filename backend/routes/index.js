@@ -1,22 +1,16 @@
 import { Router } from 'express';
-import { createCrawlController } from '../controllers/crawlController.js';
+import { createClassificationController } from '../controllers/classificationController.js';
 import { health, welcome } from '../controllers/healthController.js';
 
-export function createRoutes(crawlService) {
+// The API only serves the classifications to the app. Crawls and Gemini
+// classification run from the command line (scripts/), never over HTTP.
+export function createRoutes(classificationService) {
   const router = Router();
-  const crawl = createCrawlController(crawlService);
+  const classification = createClassificationController(classificationService);
 
   router.get('/', welcome);
   router.get('/health', health);
-  router.get('/api/crawler/config', crawl.config);
-  router.post('/api/crawls', crawl.start);
-  router.get('/api/crawls', crawl.list);
-  router.get('/api/crawls/:id', crawl.get);
-  router.get('/api/crawls/:id/results', crawl.results);
-  router.get('/api/crawls/:id/coverage', crawl.coverage);
-  router.get('/api/crawls/:id/pdfs', crawl.pdfs);
-  router.get('/api/crawls/:id/documents', crawl.documents);
-  router.get('/api/crawls/:id/documents/:documentId/download', crawl.download);
+  router.get('/api/app/municipalities', classification.app);
 
   return router;
 }

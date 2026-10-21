@@ -27,6 +27,12 @@ export const defaultKeywords = [
   'AI-projekt',
   'AI-utveckling',
   'AI-förordningen',
+  // Criterion 05 (open data and APIs) needs pages that may not mention AI.
+  'öppna data',
+  'öppen data',
+  'öppna datamängder',
+  'dataportal',
+  'open data',
 ];
 
 const normalize = (value) => value.normalize('NFC').replace(/\s+/gu, ' ').trim();

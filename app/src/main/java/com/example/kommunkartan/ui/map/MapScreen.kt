@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -85,16 +86,21 @@ fun MapScreen(viewModel: MapViewModel = viewModel(), onMunicipalityDetails: (Str
             )
         }
     ) { innerPadding ->
-        when (uiState.selectedTab) {
-            0 -> MapContent(
-                innerPadding = innerPadding,
-                uiState = uiState,
-                onQueryChanged = viewModel::updateSearchQuery,
-                onMunicipalitySelected = viewModel::selectMunicipality,
-                onMunicipalityDetails = onMunicipalityDetails
+        val waitingForData = uiState.municipalityScores.isEmpty() && (uiState.isLoading || uiState.loadError != null)
+        when {
+            uiState.selectedTab == 2 -> MethodologyScreen(innerPadding = innerPadding)
+            waitingForData -> MunicipalityDataStatus(
+                isLoading = uiState.isLoading,
+                error = uiState.loadError,
+                onRetry = viewModel::loadMunicipalities,
+                innerPadding = innerPadding
             )
-            1 -> MunicipalitiesTab(municipalities = uiState.municipalityScores, innerPadding = innerPadding)
-            2 -> MethodologyScreen(innerPadding = innerPadding)
+            uiState.selectedTab == 1 -> MunicipalitiesTab(
+                municipalities = uiState.municipalityScores,
+                innerPadding = innerPadding,
+                assessments = uiState.assessments,
+                sourceRepository = uiState.sourceRepository
+            )
             else -> MapContent(
                 innerPadding = innerPadding,
                 uiState = uiState,
@@ -102,6 +108,34 @@ fun MapScreen(viewModel: MapViewModel = viewModel(), onMunicipalityDetails: (Str
                 onMunicipalitySelected = viewModel::selectMunicipality,
                 onMunicipalityDetails = onMunicipalityDetails
             )
+        }
+    }
+}
+
+/** Shown on the data tabs until the backend has answered. */
+@Composable
+private fun MunicipalityDataStatus(
+    isLoading: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+    innerPadding: androidx.compose.foundation.layout.PaddingValues
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding)
+            .padding(horizontal = Spacing.ScreenHorizontal),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(Spacing.Medium))
+            Text("Hämtar kommundata…", style = MaterialTheme.typography.bodyMedium)
+        } else {
+            Text(error.orEmpty(), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(Spacing.Medium))
+            OutlinedButton(onClick = onRetry) { Text("Försök igen") }
         }
     }
 }

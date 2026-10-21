@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createApp } from '../app.js';
 import { externalSources } from '../config/crawlSources.js';
 import { municipalities } from '../crawler/municipalities.js';
 import { createCrawlModel } from '../models/crawlModel.js';
@@ -144,14 +142,9 @@ test('external records and originals keep their own provenance, folders, stable 
   assert.equal(coverage.collectedCount, 1);
   assert.equal(coverage.municipalitiesWithAiMatches, 0);
 
-  const api = createApp(restarted).listen(0, '127.0.0.1');
-  await once(api, 'listening');
-  t.after(() => new Promise((resolve) => api.close(resolve)));
   for (const document of partition.documents) {
-    const response = await fetch(`http://127.0.0.1:${api.address().port}/api/crawls/${started.id}/documents/${document.id}/download`);
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()), document.contentType === 'text/html' ? Buffer.from(html) : pdfBytes);
+    const { filename } = await restarted.documentFile(started.id, document.id);
+    assert.deepEqual(await readFile(filename), document.contentType === 'text/html' ? Buffer.from(html) : pdfBytes);
   }
   const second = await restarted.start({ municipalityIds: ['malmo'] });
   await waitForJob(restarted, second.id);

@@ -145,12 +145,12 @@ private fun DataSourcesCard() {
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         DataSource(
             title = "Indexpoäng",
-            description = "Den versionshanterade filen municipality_scores.json (version 1) är inbäddad i appen. Den innehåller kommun och totalpoäng, men ännu inte kriteriepoäng eller evidens per kommun."
+            description = "Hämtas från Kommunkartans backend. Kommunernas webbplatser och dokument har genomsökts och bedömts per kriterium av en AI-modell (Gemini). Varje poäng bygger på citat som kontrollerats mot källan; ett kriterium utan belagt underlag får 0 poäng."
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         DataSource(
             title = "Källdokument",
-            description = "municipality_sources.json innehåller registrerade källor och deras uttryckliga kriteriekopplingar. Inga verifierade källdokument har ännu lagts in. En tom källista visar att underlag saknas, inte vilken AI-mognad kommunen har."
+            description = "Källorna som bedömningen citerar, med länk, datum och vilka kriterier de styrker. En tom källista visar att underlag saknas, inte vilken AI-mognad kommunen har."
         )
     }
 }

@@ -143,3 +143,22 @@ test('the service saves state after a completed source and passes it to the next
   await finish({ keywords: ['Copilot'] });
   assert.equal(received[3], null, 'changed keywords force a full crawl');
 });
+
+test('an incremental crawl fetches every earlier match again, even when nothing links to it', { timeout: 30_000 }, async (t) => {
+  const pdf = await textPdf('Handlingsplan för AI i kommunens verksamheter.');
+  const { base, requests } = await site(t, {
+    '/sitemap.xml': { type: 'application/xml', body: '<urlset></urlset>' },
+    '/': '<main>Start utan länkar</main>',
+    '/nyheter/ai-pilot': '<main>Kommunen testar AI i hemtjänsten.</main>',
+    '/handlingsplan.pdf': { type: 'application/pdf', body: pdf },
+  });
+  const previousState = { sites: {}, matchedUrls: [`${base}/nyheter/ai-pilot`, `${base}/handlingsplan.pdf`, `${base}/borttagen-ai-sida`] };
+  const { articles, pdfs } = await crawl(base, { previousState });
+  assert.deepEqual(articles.map(({ url }) => url), [`${base}/nyheter/ai-pilot`]);
+  assert.deepEqual(pdfs.map(({ url, selectionReason }) => [url, selectionReason]), [[`${base}/handlingsplan.pdf`, 'previous_match']]);
+  assert.ok(requests.includes('/borttagen-ai-sida'), 'a removed page is tried and then drops out');
+
+  requests.length = 0;
+  await crawl(base, { previousState, options: { incremental: false } });
+  assert.ok(!requests.includes('/nyheter/ai-pilot'), 'a full crawl only follows what the site links to');
+});

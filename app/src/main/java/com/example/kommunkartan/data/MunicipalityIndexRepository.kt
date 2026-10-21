@@ -1,56 +1,59 @@
 package com.example.kommunkartan.data
 
-import android.content.res.AssetManager
+import com.example.kommunkartan.data.remote.KommunkartanApi
+import com.example.kommunkartan.data.remote.MunicipalitiesResponse
 import com.example.kommunkartan.domain.model.AiReadinessIndex
+import com.example.kommunkartan.domain.model.CriterionAssessment
+import com.example.kommunkartan.domain.model.MunicipalSource
 import com.example.kommunkartan.domain.model.MunicipalityCode
 import com.example.kommunkartan.domain.model.MunicipalityScore
-import org.json.JSONObject
+
+/** Everything the screens show per municipality: total, points per criterion and sources. */
+data class MunicipalityIndex(
+    val scores: List<MunicipalityScore>,
+    val assessments: Map<String, CriterionAssessment>,
+    val sources: MunicipalSourceRepository
+)
 
 interface MunicipalityIndexRepository {
-    fun getMunicipalityScores(): List<MunicipalityScore>
+    suspend fun getMunicipalityIndex(): MunicipalityIndex
 }
 
-/**
- * Loads the app's versioned score data from the APK asset bundle.
- *
- * AP-57 deliberately chooses a bundled asset: the map works offline and score
- * updates remain a release-controlled change until a remote data source is scoped.
- */
-class AssetMunicipalityScoreRepository(
-    private val assetManager: AssetManager
+/** Loads the classified municipalities from the backend. */
+class RemoteMunicipalityIndexRepository(
+    private val api: KommunkartanApi = KommunkartanApi.create()
 ) : MunicipalityIndexRepository {
-    override fun getMunicipalityScores(): List<MunicipalityScore> =
-        assetManager.open(AssetFileName).bufferedReader().use { reader ->
-            MunicipalityScoreJsonParser.parse(reader.readText())
-        }
-
-    private companion object {
-        const val AssetFileName = "municipality_scores.json"
-    }
+    override suspend fun getMunicipalityIndex(): MunicipalityIndex = api.getMunicipalities().toMunicipalityIndex()
 }
 
-/** Parses the bundled AP-57 score schema into domain models. */
-object MunicipalityScoreJsonParser {
-    fun parse(json: String): List<MunicipalityScore> {
-        val scores = JSONObject(json).getJSONArray("scores")
-        return List(scores.length()) { index ->
-            scores.getJSONObject(index).let { entry ->
-                toMunicipalityScore(
-                    municipalityCode = entry.getString("municipalityCode"),
-                    municipalityName = entry.getString("municipalityName"),
-                    totalScore = entry.getInt("totalScore")
+/** Maps the API response (version 1) to domain models. */
+fun MunicipalitiesResponse.toMunicipalityIndex(): MunicipalityIndex {
+    require(version == 1) { "Unsupported municipality schema version." }
+    return MunicipalityIndex(
+        scores = municipalities.map { entry ->
+            MunicipalityScore(
+                municipalityCode = MunicipalityCode(entry.municipalityCode),
+                municipalityName = entry.municipalityName,
+                readinessIndex = AiReadinessIndex(entry.totalScore)
+            )
+        },
+        assessments = municipalities.associate { it.municipalityCode to CriterionAssessment(it.points) },
+        sources = MunicipalSourceRepository(municipalities.flatMap { entry ->
+            entry.sources.map { source ->
+                MunicipalSource(
+                    id = source.id,
+                    municipalityCode = MunicipalityCode(entry.municipalityCode),
+                    title = source.title.clean(),
+                    type = source.type.clean(),
+                    publicationDate = source.publicationDate.clean(),
+                    url = source.url.clean(),
+                    criterionIds = source.criterionIds.toSet(),
+                    evidence = source.evidence.clean(),
+                    snippet = source.snippet.clean()
                 )
             }
-        }
-    }
-
-    internal fun toMunicipalityScore(
-        municipalityCode: String,
-        municipalityName: String,
-        totalScore: Int
-    ) = MunicipalityScore(
-        municipalityCode = MunicipalityCode(municipalityCode),
-        municipalityName = municipalityName,
-        readinessIndex = AiReadinessIndex(totalScore)
+        })
     )
 }
+
+private fun String?.clean(): String? = this?.trim()?.takeIf { it.isNotEmpty() }

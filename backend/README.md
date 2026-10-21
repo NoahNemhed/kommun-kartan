@@ -49,7 +49,7 @@ from this collection pipeline.
 
 ```text
 backend/
-  server.js       # Create the crawl service and start listening
+  server.js       # Create the crawl and classification services and start listening
   app.js          # Compose Express middleware and routes
   routes/         # Map URLs and HTTP methods to controllers
   controllers/    # Handle requests, response codes and downloads
@@ -61,6 +61,7 @@ backend/
   middleware/     # Shared HTTP error handling
   errors/         # Application error types
   crawler/        # Crawlee engine, discovery, extraction, robots and OCR
+  classifier/     # Gemini prompt, source selection, redaction and evidence checks
   scripts/        # CLI commands using the same service as the API
   test/           # Automated tests
 ```
@@ -70,7 +71,7 @@ views are JSON serializers, shared with CLI consumers; it does not render HTML
 templates. Controllers own HTTP concerns, and models own filesystem access.
 The crawler engine remains independent of Express.
 
-`createApp(crawlService)` accepts a service instance, and `createCrawlService`
+`createApp(classificationService)` accepts a service instance, and `createCrawlService`
 accepts a data directory, municipality registry and crawl function for testing.
 The storage models combine municipality and external-source files when returning
 a batch job.
@@ -170,9 +171,12 @@ skip work that cannot produce new AI material:
 
 - **Unchanged pages.** On sites with a large sitemap (100+ URLs), a page whose
   sitemap `lastmod` is older than the site's last *complete* crawl is skipped.
-  A site cut off by a page limit is not marked complete. AI-looking URLs and
-  pages that matched before are always fetched. Small sites are always crawled
-  in full, since their pages are found by following links.
+  A site cut off by a page limit is not marked complete. AI-looking URLs are
+  always fetched. Small sites are always crawled in full, since their pages are
+  found by following links.
+- **Earlier matches.** Every page and document that matched before is queued
+  first and fetched again, even when no crawled page links to it any more. So
+  the newest crawl holds all current AI material, and removed pages drop out.
 - **PDFs already read.** Extracted text is cached by content SHA-256. A PDF with
   the same bytes is scored from the cache with the current keywords, without
   parsing or OCR. Incomplete extractions (failed or disabled OCR) are not cached.
@@ -183,8 +187,8 @@ skip work that cannot produce new AI material:
 Unchanged-page skipping is turned off when the keywords change, at least every
 30 days (`fullCrawlIntervalDays`), and with `--full` or `incremental: false`.
 Source progress shows `incremental`; site progress shows `skippedUnchanged` and
-`skippedByRule`. Records from skipped pages are not copied into the new crawl:
-use the newest full crawl for a complete picture, or combine crawls.
+`skippedByRule`. Skipped pages are unchanged pages that did not match, so the
+newest crawl is complete for AI material on its own.
 
 ## Firestore storage
 
@@ -221,6 +225,71 @@ are fine; double quotes break the key). Alternatively save the key as
 `FIREBASE_SERVICE_ACCOUNT_FILE`. `npm start`, `npm run crawl` and the verify/audit
 scripts load `backend/.env`; variables already set in the environment win, and
 `npm test` ignores it. On Render, set `FIREBASE_SERVICE_ACCOUNT` to the key JSON.
+
+## AI classification (Gemini)
+
+Each municipality is scored on the app's five criteria (`config/criteria.js`,
+the same IDs, titles and maximum points as `AiCriterion.kt`; 100 points in
+total) by Gemini, from the AI matches the crawler stored.
+
+```bash
+npm run classify                                  # all 33 municipalities
+npm run classify -- --municipality malmo --municipality lund
+npm run classify -- --missing                     # only municipalities not yet classified
+```
+
+1. **Sources.** Each municipality uses its newest crawl in which it finished
+   (`completed` or `completed_with_errors`); a crawl where it failed or was
+   blocked is passed over. Incremental crawls fetch every earlier match again,
+   so that one crawl holds all current material, and pages that are gone drop
+   out. The same text under several URLs is kept once. Text is cleaned, contact
+   details and personal identity numbers are redacted, and long texts are cut
+   to the passages around AI and criterion terms. The best sources per
+   criterion (by the keyword lists in `config/criteria.js`) are sent first: at
+   most 40 sources and 200,000 characters, numbered `S1`, `S2`, ….
+2. **Prompt.** A fixed Swedish prompt (`classifier/prompt.js`, `promptVersion`)
+   gives the rubric per criterion and asks for points, a rationale and verbatim
+   quotes with source numbers, as JSON (structured output, temperature 0).
+   People are never named or assessed; names in quotes become `[namn]`.
+3. **Validation.** No score exists without a source: a quote counts only if it
+   appears in the cited source's text (`[namn]` and `…` may stand for omitted
+   text). Unknown sources and unverifiable quotes are dropped, a criterion left
+   without evidence gets 0, and points are capped at the criterion maximum.
+4. **Index.** The total (0–100) and maturity level (Låg, Initial, Pilot,
+   Etablerad) match `AiReadinessIndex.kt`.
+5. **Storage.** The latest result per municipality is saved in
+   `classifications/{municipalityId}` (Firestore) or
+   `data/classifications/{municipalityId}.json` (local), with the model, prompt
+   version, crawl ID, per-criterion points, rationale and evidence quotes, and
+   the cited sources (result ID, URL, title, type, dates, SHA-256 and which
+   criteria they support). A municipality without sources gets `no_sources` and
+   0 points without a Gemini call. A failed call keeps the previous result.
+
+The Android app reads the results from `GET /api/app/municipalities` (the only
+endpoint besides the health check), which
+reformats the stored classifications into the app's format: one entry per
+municipality with its total, points per criterion (`"01"`–`"05"`) and the
+cited sources (title, type, date, URL, the criteria they support, the
+rationale and a quote).
+
+Set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`, default
+`gemini-3.8-flash`) in `backend/.env` or on Render.
+
+**Quota.** The free tier allows about 20 requests per day per model, fewer than
+the 33 municipalities. `GEMINI_MODEL` can list several models, comma-separated
+(for example `gemini-3.8-flash,gemini-3.7-flash,gemini-3.5-flash`); each has its
+own quota, and the next is used when one is used up for the day or stays
+overloaded. Each result records the model that made it. A daily quota error is
+not retried. When every listed model is used up, the run stops with status
+`quota_exhausted` and the remaining municipalities are `skipped`; continue the
+next day with `npm run classify -- --missing` (or `{ "missingOnly": true }`),
+which skips municipalities that already have a classification. Per-minute
+limits and temporary errors (429/500/503) are retried three times, waiting as
+long as Gemini asks or 10, 20 and 30 seconds.
+
+Crawl keywords include open-data terms (`öppna data`, `dataportal`, …) so
+criterion 05 has pages to cite. Changing the keywords makes the next crawl a
+full one.
 
 ## Client-rendered pages (Playwright)
 
@@ -274,23 +343,24 @@ access. IP addresses and custom ports remain restricted to the configured scope.
 
 ## Express API
 
-Start a background job from PowerShell:
+The Express API has one job: serving the stored classifications to the Android
+app. Crawls and Gemini classification are never exposed over HTTP; they run as
+functions, started from the command line (`npm run crawl`, `npm run classify`)
+and later on a timer. Read crawl data in Firestore (or `data/`) or with the
+scripts.
 
-```powershell
-$body = @{
-  since = '2025'
-  limit = 200
-  maxConcurrentSites = 4
-} | ConvertTo-Json
-$job = Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/crawls `
-  -ContentType 'application/json' -Body $body
-Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)"
-Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)/results"
-Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)/pdfs"
-```
+| Method | Path | Response |
+| --- | --- | --- |
+| GET | `/`, `/health` | Welcome / health check |
+| GET | `/api/app/municipalities` | The classifications in the app's format (`version`, `municipalities[]` with scores, points and sources) |
 
-A start returns HTTP `202` with a job ID and status/results URLs. One job runs at
-a time; another start returns `409`. All input fields are optional:
+Requests are logged with [morgan](https://github.com/expressjs/morgan): short
+`dev` lines locally, Apache `combined` lines when `NODE_ENV=production`.
+
+## Crawl options
+
+One crawl runs at a time per process. The crawl service (`crawlService.start`,
+used by `scripts/crawl.js`) accepts these options, all optional:
 
 | Field | Default | Values |
 | --- | --- | --- |
@@ -311,28 +381,16 @@ their values must agree. Failed HTML attempts and retries share the same page
 reservation; sitemap/robots requests and PDFs are excluded from the HTML budget.
 The legacy `maxPagesPerMunicipality` and `maxDocumentsPerMunicipality` option
 names also control the separate Dataportal run. Dataportal is always scheduled;
-it cannot be disabled through request options.
+it cannot be disabled through options.
 
-| Method | Path | Response |
-| --- | --- | --- |
-| GET | `/`, `/health` | Welcome / health check |
-| GET | `/api/crawler/config` | Municipality registry, required external sources, source policy, keywords and defaults |
-| POST | `/api/crawls` | Start a background job |
-| GET | `/api/crawls` | Saved job summaries |
-| GET | `/api/crawls/:id` | Status, site progress, counts, errors and blocked PDFs |
-| GET | `/api/crawls/:id/results` | Matching HTML and PDF source records |
-| GET | `/api/crawls/:id/pdfs` | Extracted PDFs, `blockedPdfs`, `duplicatePdfs` |
-| GET | `/api/crawls/:id/documents` | Archived original metadata |
-| GET | `/api/crawls/:id/documents/:documentId/download` | Download an archived original |
-| GET | `/api/crawls/:id/coverage` | All-33 coverage with successful HTML source URLs |
-
-The config exposes Dataportal in `externalSources` and
+The crawl config (`crawlService.getConfig()`) lists Dataportal in `externalSources` and
 `sourcePolicy.requireAllMunicipalities: true`. Job summaries include
 `externalSources` progress with status and counts. `currentSource` identifies the
 active municipality or Dataportal; `currentMunicipality` is null during the
 Dataportal run. Municipal coverage has an expected count of **33**. Dataportal
 has no municipality code and its pages and AI matches do not count as municipal
 coverage or evidence for a particular municipality.
+
 
 ## JSON, originals and OCR
 
@@ -428,7 +486,7 @@ has no AI projects.
 The required municipality URLs are configured in `crawler/municipalities.js`
 from the supplied list and checked against the app's 33 municipality codes.
 The [official municipality directory](https://skaneskommuner.se/skanes-kommuner/vara-medlemmar/)
-is retained as registry provenance. `GET /api/crawler/config` returns the current
+is retained as registry provenance. `crawlService.getConfig()` returns the current
 URLs for all required municipal and external sources.
 
 The crawler executes page JavaScript only for detected client-rendered shells,

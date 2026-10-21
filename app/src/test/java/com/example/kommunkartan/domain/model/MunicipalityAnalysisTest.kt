@@ -21,15 +21,24 @@ class MunicipalityAnalysisTest {
 
     @Test fun matchesTheReferenceStrongestAndWeakestForDemoMalmo() {
         val analysis = MunicipalityAnalysis(malmo,listOf(malmo,lund),demo)
-        assertEquals("04",analysis.strongest?.number)
-        assertEquals("03",analysis.weakest?.number)
+        assertEquals(listOf("04","05"),analysis.strongest.map { it.number })
+        assertEquals(listOf("03"),analysis.weakest.map { it.number })
+    }
+
+    @Test fun tiesNameEveryCriterionAndZeroScoresNameNone() {
+        val helsingborg = MunicipalityAnalysis(malmo,listOf(malmo),CriterionAssessment(mapOf("01" to 15,"02" to 20,"03" to 25,"04" to 20,"05" to 0)))
+        assertEquals(listOf("01","02","03","04"),helsingborg.strongest.map { it.number })
+        assertEquals(listOf("05"),helsingborg.weakest.map { it.number })
+        val zero = CriterionAssessment(aiCriteria.associate { it.number to 0 })
+        assertTrue(helsingborg.copy(assessment=zero).strongest.isEmpty())
+        assertTrue(helsingborg.copy(assessment=zero).weakest.isEmpty())
     }
 
     @Test fun missingAndPartialScoresNeverInventAComparativeStrength() {
         val analysis = MunicipalityAnalysis(malmo,listOf(malmo))
-        assertNull(analysis.strongest)
-        assertNull(analysis.weakest)
-        assertNull(analysis.copy(assessment=CriterionAssessment(mapOf("01" to 10))).strongest)
+        assertTrue(analysis.strongest.isEmpty())
+        assertTrue(analysis.weakest.isEmpty())
+        assertTrue(analysis.copy(assessment=CriterionAssessment(mapOf("01" to 10))).strongest.isEmpty())
     }
 
     @Test(expected=IllegalArgumentException::class)
