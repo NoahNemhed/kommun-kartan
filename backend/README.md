@@ -145,7 +145,7 @@ duplicate URLs are skipped.
 
 It uses [Crawlee's CheerioCrawler](https://crawlee.dev/js/api/cheerio-crawler/class/CheerioCrawler)
 with a shared HTTP policy for `KommunKartanBot`, one request at a time, at least
-two seconds between requests, a 30-request/minute crawler limit, one retry, and
+two seconds between requests, a 30-request/minute crawler limit, two retries, and
 a bounded queue. The shared policy covers HTML, robots.txt, binary downloads,
 retries, and redirects, including across bare/`www` host aliases. It honors a
 longer robots.txt `Crawl-delay`. Robots rules are cached per origin for the run.
@@ -153,6 +153,18 @@ If robots.txt cannot be verified, page access stops for that origin; a 404/410
 robots response is treated as no rules. Disallowed URLs are counted separately.
 Redirect destinations are checked against scope and robots before they are fetched.
 Streamed responses are aborted above 20 MiB, including decompressed data.
+
+## Failed and blocked pages
+
+Transient network failures, HTTP 408/429 and 5xx responses get at most two
+retries, with exponential backoff and `Retry-After` honored (seconds or HTTP
+date). A long cooldown prevents early access even if the attempt times out.
+Permanent HTTP failures such as 403/404 are not retried. Bot challenge pages
+are recorded without treating them as collected content or attempting a bypass.
+Errors include a category, URL, timestamp, HTTP status when available and attempt
+count. Other municipalities continue when one site fails. Per-municipality
+status distinguishes `blocked`, `failed`, `empty`, `completed`, and
+`completed_with_errors`; a robots exclusion never counts as a collected page.
 
 This version extracts **server-rendered HTML** and downloads linked documents.
 It does not execute page JavaScript, text-extract PDF/Office documents, crawl login areas, discover unlinked
