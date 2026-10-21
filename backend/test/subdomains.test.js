@@ -6,6 +6,7 @@ import { crawlMunicipality } from '../crawler/crawl.js';
 import { normalizeCrawlUrl } from '../crawler/content.js';
 import { MunicipalHttpClient } from '../crawler/http-client.js';
 import { isMunicipalHost } from '../crawler/scope.js';
+import { textPdf } from '../test-support/pdf-fixtures.js';
 
 test('municipal scope includes nested subdomains and www aliases, with DNS label boundaries', () => {
   for (const roots of [['malmo.se'], ['www.malmo.se']]) {
@@ -37,7 +38,7 @@ test('link normalization and transport agree on subdomain scope', () => {
 
 test('Crawlee discovers subdomains, follows redirects and downloads documents with per-origin robots', { timeout: 20_000 }, async (t) => {
   const requests = [];
-  const pdf = Buffer.from('%PDF-1.4\nSynthetic subdomain AI policy\n%%EOF');
+  const pdf = await textPdf();
   const server = createServer((req, res) => {
     const host = req.headers['x-fixture-host'];
     requests.push({ host, path: req.url, time: Date.now() });
@@ -48,6 +49,7 @@ test('Crawlee discovers subdomains, follows redirects and downloads documents wi
       return res.end(`User-agent: KommunKartanBot\nDisallow: ${disallow}\n`);
     }
     res.setHeader('content-type', 'text/html; charset=utf-8');
+    if (host === 'documents.malmo.se' && req.url === '/') return res.end('<html><title>Documents</title><main>Municipal documents</main></html>');
     if (host === 'www.malmo.se' && req.url === '/') return res.end(`<html><title>Testkommun</title><main>
       <a href="https://innovation.malmo.se/ai">Innovation</a>
       <a href="/redirect">Nyheter</a><a href="/external-redirect">Kontakt</a>

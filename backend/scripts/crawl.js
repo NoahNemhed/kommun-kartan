@@ -6,6 +6,12 @@ const { values } = parseArgs({ options: {
   municipality: { type: 'string' },
   'max-pages': { type: 'string' },
   'max-depth': { type: 'string' },
+  limit: { type: 'string' },
+  since: { type: 'string' },
+  'max-site-pages': { type: 'string' },
+  'max-documents': { type: 'string' },
+  concurrency: { type: 'string' },
+  'no-ocr': { type: 'boolean' },
 } });
 try {
   const service = await createCrawlService();
@@ -13,6 +19,12 @@ try {
   if (values.municipality) input.municipalityIds = values.municipality.split(',');
   if (values['max-pages']) input.maxPagesPerMunicipality = Number(values['max-pages']);
   if (values['max-depth']) input.maxDepth = Number(values['max-depth']);
+  if (values.limit) input.limit = Number(values.limit);
+  if (values.since) input.since = values.since;
+  if (values['max-site-pages']) input.maxPagesPerSite = Number(values['max-site-pages']);
+  if (values['max-documents']) input.maxDocumentsPerMunicipality = Number(values['max-documents']);
+  if (values.concurrency) input.maxConcurrentSites = Number(values.concurrency);
+  if (values['no-ocr']) input.ocr = false;
   const job = await service.start(input);
   console.log(`Crawl ${job.id}`);
   let status;
@@ -20,9 +32,10 @@ try {
   do {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     status = await service.get(job.id);
-    if (previous !== status.currentMunicipality) {
-      console.log(`Municipality: ${status.currentMunicipality || 'finished'}`);
-      previous = status.currentMunicipality;
+    const progress = JSON.stringify([status.currentMunicipality, status.pagesCrawled, status.pdfCount, status.sites.filter(({ status }) => status === 'running').map(({ host }) => host)]);
+    if (previous !== progress) {
+      console.log(`Municipality: ${status.currentMunicipality || 'finished'} | pages=${status.pagesCrawled} PDFs=${status.pdfCount} blockedPDFs=${status.blockedPdfs.length} | sites=${status.sites.filter(({ status }) => status === 'running').map(({ host }) => host).join(', ')}`);
+      previous = progress;
     }
   } while (status.status === 'running');
   console.log(JSON.stringify(status, null, 2));
