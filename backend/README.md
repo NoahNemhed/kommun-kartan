@@ -1,0 +1,132 @@
+# Kommun-kartan backend
+
+Express + Crawlee in JavaScript. Requires Node.js 22 or newer.
+
+```sh
+cd backend
+npm install
+npm start
+```
+
+The server listens on port `3000`. Set `PORT` to override it. Use `npm run dev`
+for automatic restarts and `npm test` for the offline integration tests.
+
+## Start a crawl
+
+Run these commands in a second PowerShell terminal while the server is running:
+
+```powershell
+$body = @{
+  municipalityIds = @('malmo')
+  maxPagesPerMunicipality = 20
+  maxDepth = 3
+} | ConvertTo-Json
+
+$job = Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/crawls `
+  -ContentType 'application/json' -Body $body
+
+# Repeat to check progress until status changes from 'running'.
+Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)"
+
+# Matching pages are available while the crawl runs and after it finishes.
+$results = Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)/results"
+$results.results | Select-Object municipalityName, title, url, matchedKeywords
+```
+
+`POST /api/crawls` returns HTTP `202` immediately with the job ID, status URL,
+and results URL. Only one crawl runs at a time; a second start returns `409`.
+Crawls run inside the backend process; no Apify account or external worker is required.
+
+All request fields are optional:
+
+| Field | Default | Allowed values |
+| --- | --- | --- |
+| `municipalityIds` | All configured municipalities | Non-empty list of configured IDs |
+| `maxPagesPerMunicipality` | `100` | Integer, `1`–`1000` |
+| `maxDepth` | `4` | Integer, `0`–`10`; seed pages have depth `0` |
+| `keywords` | Swedish/English AI keyword list | `1`–`50` strings, at most `80` characters each |
+
+Custom `keywords` replace the defaults. The defaults include AI, artificiell
+intelligens, generativ AI, maskininlärning, språkmodeller, ChatGPT, Copilot, and
+AI policy/strategy/project terms. Generic AI matches also capture discussions
+about AI usage, future plans, governance, education, and other AI topics.
+Matching is case-insensitive and uses Unicode word boundaries so `AI` does not
+match inside `mail` or `Thailand`.
+
+## Endpoints
+
+| Method | Path | Response |
+| --- | --- | --- |
+| GET | `/` | API welcome message |
+| GET | `/health` | `{ "status": "ok" }` |
+| GET | `/api/crawler/config` | Municipalities, seed URLs, default keywords and limits |
+| POST | `/api/crawls` | Start a background crawl |
+| GET | `/api/crawls` | Saved crawl summaries, newest first |
+| GET | `/api/crawls/:id` | Status, options, page/match counts and errors |
+| GET | `/api/crawls/:id/results` | `{ id, status, results: [...] }` |
+
+Statuses are `running`, `completed`, `completed_with_errors`, `failed`, and
+`interrupted`. `completed` means the configured queue, depth, or page budget
+finished; it does not mean the whole municipality website was searched.
+Robots exclusions are counted separately. Failed pages include their URL and
+error message, and remaining municipalities continue after a site fails.
+
+## Results and storage
+
+Each matching page includes a stable source `id`, municipality ID/code/name,
+URL, title, `publishedAt` when exposed in page metadata or a `time` element,
+`crawledAt`, `matchedKeywords`, excerpts in `snippets`, and cleaned page `text`.
+Text is capped at 50,000 characters, with `textTruncated` indicating truncation.
+Publication dates are raw source values and may need review; crawl time is
+recorded separately. Navigation, scripts and other common boilerplate are removed.
+
+Results have `reviewStatus: "unreviewed"`: keyword hits are candidate sources,
+not verified evidence of municipal AI adoption. They are not automatically
+added to the Android app's assets, criteria, or index scores.
+
+Jobs and partial results are saved after each page under `backend/data/crawls/`,
+which Git ignores. They survive server restarts. A job running when the backend
+stops becomes `interrupted` on startup; start a new job to crawl again. Request
+queues are isolated per municipality/run, so repeat crawls fetch pages again.
+The service is designed for one backend process with local disk storage.
+
+## Municipalities and crawl scope
+
+The initial configuration includes **Stockholm**, **Göteborg**, and **Malmö**.
+It is a starter list, not all Swedish municipalities. Edit
+[`crawler/municipalities.js`](crawler/municipalities.js) to add more:
+
+```js
+{
+  id: 'your-municipality',
+  municipalityCode: '0000', // Official four-digit municipality code
+  name: 'Municipality name',
+  allowedHosts: ['municipality.se', 'www.municipality.se'],
+  startUrls: ['https://municipality.se/ai/', 'https://municipality.se/'],
+}
+```
+
+Use real municipal websites and AI/digitalisation landing pages where available.
+Restart the server after changing the configuration. The bundled AI seed pages
+were found on the municipalities' official websites:
+[Stockholm](https://start.stockholm/om-stockholms-stad/stockholmarnas-fokus/innovation-och-utveckling/initiativ-och-satsningar/),
+[Göteborg](https://goteborg.se/wps/portal?uri=gbglnk%3A2025109112138477),
+and [Malmö](https://malmo.se/Sa-arbetar-vi-med.../IT-och-digitalisering/AI---artificiell-intelligens.html).
+
+The crawler follows links only on explicitly allowed hosts, starting with the
+configured seed pages. Add specific municipal subdomains to `allowedHosts` and
+`startUrls` when needed. Arbitrary URLs cannot be submitted through the API.
+AI-related links discovered on a page are queued first; links from pages without
+AI keywords are also followed. Tracking parameters/fragments are removed and
+duplicate URLs are skipped.
+
+It uses [Crawlee's CheerioCrawler](https://crawlee.dev/js/api/cheerio-crawler/class/CheerioCrawler)
+with robots.txt checks for `KommunKartanBot`, one request at a time, a two-second
+same-domain delay, a 30-request/minute limit, one retry, and a bounded queue.
+If robots.txt cannot be fetched, Crawlee logs a warning and continues.
+
+This version extracts **server-rendered HTML**. It does not execute page
+JavaScript, parse PDF/Office documents, crawl login areas, discover unlinked
+pages, or guarantee exhaustive coverage. Municipal policy documents often use
+PDFs; those require a separate document extraction step. A low page budget can
+miss relevant pages even when they exist.
