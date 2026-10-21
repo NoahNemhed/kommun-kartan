@@ -92,8 +92,10 @@ The service is designed for one backend process with local disk storage.
 
 ## Municipalities and crawl scope
 
-The initial configuration includes **Stockholm**, **Göteborg**, and **Malmö**.
-It is a starter list, not all Swedish municipalities. Edit
+The configuration includes **all 33 Skåne municipalities**, with the same
+four-digit codes used by the Android app. Official websites come from
+[Skånes Kommuner's membership directory](https://skaneskommuner.se/skanes-kommuner/vara-medlemmar/)
+(reviewed 2026-10-21). Edit
 [`crawler/municipalities.js`](crawler/municipalities.js) to add more:
 
 ```js
@@ -107,11 +109,8 @@ It is a starter list, not all Swedish municipalities. Edit
 ```
 
 Use real municipal websites and AI/digitalisation landing pages where available.
-Restart the server after changing the configuration. The bundled AI seed pages
-were found on the municipalities' official websites:
-[Stockholm](https://start.stockholm/om-stockholms-stad/stockholmarnas-fokus/innovation-och-utveckling/initiativ-och-satsningar/),
-[Göteborg](https://goteborg.se/wps/portal?uri=gbglnk%3A2025109112138477),
-and [Malmö](https://malmo.se/Sa-arbetar-vi-med.../IT-och-digitalisering/AI---artificiell-intelligens.html).
+Restart the server after changing the configuration. Malmö also starts at its
+[official AI landing page](https://malmo.se/Sa-arbetar-vi-med.../IT-och-digitalisering/AI---artificiell-intelligens.html).
 
 The crawler follows links only on explicitly allowed hosts, starting with the
 configured seed pages. Add specific municipal subdomains to `allowedHosts` and
