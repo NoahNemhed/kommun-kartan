@@ -214,12 +214,13 @@ The `(default)` database exists in project `kommunkartan-5d42b` (location
 access, and the backend's Admin SDK bypasses it.
 
 Local setup: create a service account key under *Project settings → Service
-accounts → Generate new private key*, save it as
-`backend/firebase-service-account.json` (ignored by Git), and copy
-`.env.example` to `.env`. `npm start`, `npm run crawl` and the verify/audit
+accounts → Generate new private key*, copy `.env.example` to `.env` and paste
+the key JSON into `FIREBASE_SERVICE_ACCOUNT` inside single quotes (several lines
+are fine; double quotes break the key). Alternatively save the key as
+`backend/firebase-service-account.json` (ignored by Git) and set
+`FIREBASE_SERVICE_ACCOUNT_FILE`. `npm start`, `npm run crawl` and the verify/audit
 scripts load `backend/.env`; variables already set in the environment win, and
-`npm test` ignores it. On Render, set `FIREBASE_SERVICE_ACCOUNT` to the key JSON
-instead of using a file.
+`npm test` ignores it. On Render, set `FIREBASE_SERVICE_ACCOUNT` to the key JSON.
 
 ## Client-rendered pages (Playwright)
 
