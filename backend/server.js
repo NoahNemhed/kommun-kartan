@@ -1,11 +1,10 @@
 import './config/env.js';
 import { createApp } from './app.js';
 import { createClassificationService } from './services/classificationService.js';
-import { createCrawlService } from './services/crawlService.js';
 
-const crawlService = await createCrawlService();
-const classificationService = createClassificationService({ crawlService });
-const app = createApp(crawlService, classificationService);
+// Serves the stored classifications only; it never crawls or calls Gemini.
+const classificationService = createClassificationService();
+const app = createApp(classificationService);
 const port = process.env.PORT || 3000;
 
 app.listen(port, () => {

@@ -71,7 +71,7 @@ views are JSON serializers, shared with CLI consumers; it does not render HTML
 templates. Controllers own HTTP concerns, and models own filesystem access.
 The crawler engine remains independent of Express.
 
-`createApp(crawlService, classificationService)` accepts service instances, and `createCrawlService`
+`createApp(classificationService)` accepts a service instance, and `createCrawlService`
 accepts a data directory, municipality registry and crawl function for testing.
 The storage models combine municipality and external-source files when returning
 a batch job.
@@ -265,7 +265,8 @@ npm run classify -- --missing                     # only municipalities not yet 
    criteria they support). A municipality without sources gets `no_sources` and
    0 points without a Gemini call. A failed call keeps the previous result.
 
-The Android app reads the results from `GET /api/app/municipalities`, which
+The Android app reads the results from `GET /api/app/municipalities` (the only
+endpoint besides the health check), which
 reformats the stored classifications into the app's format: one entry per
 municipality with its total, points per criterion (`"01"`–`"05"`) and the
 cited sources (title, type, date, URL, the criteria they support, the
@@ -342,15 +343,21 @@ access. IP addresses and custom ports remain restricted to the configured scope.
 
 ## Express API
 
-The API is read-only. Crawls and classifications run only from the command
-line (`npm run crawl`, `npm run classify`), not over HTTP; scheduled runs are
-planned. Read a finished crawl from PowerShell:
+The Express API has one job: serving the stored classifications to the Android
+app. Crawls and Gemini classification are never exposed over HTTP; they run as
+functions, started from the command line (`npm run crawl`, `npm run classify`)
+and later on a timer. Read crawl data in Firestore (or `data/`) or with the
+scripts.
 
-```powershell
-$job = (Invoke-RestMethod http://localhost:3000/api/crawls)[0]
-Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)/results"
-Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)/pdfs"
-```
+| Method | Path | Response |
+| --- | --- | --- |
+| GET | `/`, `/health` | Welcome / health check |
+| GET | `/api/app/municipalities` | The classifications in the app's format (`version`, `municipalities[]` with scores, points and sources) |
+
+Requests are logged with [morgan](https://github.com/expressjs/morgan): short
+`dev` lines locally, Apache `combined` lines when `NODE_ENV=production`.
+
+## Crawl options
 
 One crawl runs at a time per process. The crawl service (`crawlService.start`,
 used by `scripts/crawl.js`) accepts these options, all optional:
@@ -376,19 +383,7 @@ The legacy `maxPagesPerMunicipality` and `maxDocumentsPerMunicipality` option
 names also control the separate Dataportal run. Dataportal is always scheduled;
 it cannot be disabled through options.
 
-| Method | Path | Response |
-| --- | --- | --- |
-| GET | `/`, `/health` | Welcome / health check |
-| GET | `/api/crawler/config` | Municipality registry, required external sources, source policy, keywords and defaults |
-| GET | `/api/crawls` | Saved job summaries |
-| GET | `/api/crawls/:id` | Status, site progress, counts, errors and blocked PDFs |
-| GET | `/api/crawls/:id/results` | Matching HTML and PDF source records |
-| GET | `/api/crawls/:id/pdfs` | Extracted PDFs, `blockedPdfs`, `duplicatePdfs` |
-| GET | `/api/crawls/:id/documents` | Archived original metadata |
-| GET | `/api/crawls/:id/documents/:documentId/download` | Download an archived original |
-| GET | `/api/crawls/:id/coverage` | All-33 coverage with successful HTML source URLs |
-
-The config exposes Dataportal in `externalSources` and
+The crawl config (`crawlService.getConfig()`) lists Dataportal in `externalSources` and
 `sourcePolicy.requireAllMunicipalities: true`. Job summaries include
 `externalSources` progress with status and counts. `currentSource` identifies the
 active municipality or Dataportal; `currentMunicipality` is null during the
@@ -396,14 +391,6 @@ Dataportal run. Municipal coverage has an expected count of **33**. Dataportal
 has no municipality code and its pages and AI matches do not count as municipal
 coverage or evidence for a particular municipality.
 
-
-Classification:
-
-| Method | Path | Description |
-| --- | --- | --- |
-| `GET` | `/api/classifications` | Latest classification of every municipality |
-| `GET` | `/api/classifications/:municipalityId` | One municipality's points, evidence and sources |
-| `GET` | `/api/app/municipalities` | The classifications in the Android app's format (`version`, `municipalities[]` with scores, points and sources) |
 
 ## JSON, originals and OCR
 
@@ -499,7 +486,7 @@ has no AI projects.
 The required municipality URLs are configured in `crawler/municipalities.js`
 from the supplied list and checked against the app's 33 municipality codes.
 The [official municipality directory](https://skaneskommuner.se/skanes-kommuner/vara-medlemmar/)
-is retained as registry provenance. `GET /api/crawler/config` returns the current
+is retained as registry provenance. `crawlService.getConfig()` returns the current
 URLs for all required municipal and external sources.
 
 The crawler executes page JavaScript only for detected client-rendered shells,

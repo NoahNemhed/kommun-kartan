@@ -139,21 +139,21 @@ test('the service classifies each municipality, links its sources, saves it and 
   assert.equal(malmoForApp.sources[1].type, 'PDF-dokument');
 });
 
-test('the classification API serves results and cannot start a run', async (t) => {
+test('the API only serves the classifications in the app format', async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'kommun-classification-api-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const crawlService = { async list() { return []; }, async results() { return { results: [] }; } };
   const service = createClassificationService({ crawlService, directory, municipalities, gemini: { model: 'fake', async generateJson() { throw new Error('not called'); } } });
-  const server = createApp(crawlService, service).listen(0);
+  assert.equal((await service.classify({ municipalityIds: ['lund'] })).status, 'completed');
+  const server = createApp(service, { logRequests: false }).listen(0);
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}`;
-  assert.equal((await fetch(`${base}/api/classifications`, { method: 'POST' })).status, 404, 'classification only runs from the command line');
-  assert.equal((await fetch(`${base}/api/classifications/run`)).status, 404);
-  assert.equal((await service.classify({ municipalityIds: ['lund'] })).status, 'completed');
-  assert.equal((await (await fetch(`${base}/api/classifications/lund`)).json()).status, 'no_sources');
-  assert.equal((await (await fetch(`${base}/api/classifications`)).json()).length, 1);
-  assert.equal((await fetch(`${base}/api/classifications/malmo`)).status, 404);
+  assert.equal((await fetch(`${base}/health`)).status, 200);
   assert.equal((await (await fetch(`${base}/api/app/municipalities`)).json()).municipalities[0].municipalityCode, '1281');
+  for (const [method, url] of [['POST', '/api/crawls'], ['GET', '/api/crawls'], ['GET', '/api/crawler/config'], ['POST', '/api/classifications'],
+    ['GET', '/api/classifications'], ['GET', '/api/classifications/lund']]) {
+    assert.equal((await fetch(`${base}${url}`, { method })).status, 404, `${method} ${url} is not exposed`);
+  }
 });
 
 const quotaError = (retryDelay, quotaId) => Object.assign(new Error(JSON.stringify({ error: { code: 429, details: [
