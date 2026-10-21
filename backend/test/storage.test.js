@@ -8,6 +8,8 @@ import { createCrawlModel } from '../models/crawlModel.js';
 import { createDocumentModel } from '../models/documentModel.js';
 import { createCrawlService } from '../services/crawlService.js';
 import { migrateCrawlData } from '../services/crawlMigrationService.js';
+import { municipalities as skaneMunicipalities } from '../crawler/municipalities.js';
+import { validateCrawlOptions } from '../validators/crawlValidator.js';
 
 const municipalities = ['malmo', 'lund'].map((id, index) => ({
   id, name: id, municipalityCode: `000${index}`, startUrls: [`https://${id}.se/`], allowedHosts: [`${id}.se`],
@@ -18,6 +20,25 @@ async function temporaryDirectory(t) {
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }
+
+test('startup prepares all 33 Skåne folders without crawling or changing historical archives', async (t) => {
+  const dataDirectory = await temporaryDirectory(t);
+  for (const id of ['stockholm', 'goteborg']) {
+    await mkdir(path.join(dataDirectory, id));
+    await writeFile(path.join(dataDirectory, id, 'archive.json'), `Historical ${id}`);
+  }
+  let crawlCalls = 0;
+  const service = await createCrawlService({ dataDirectory, async crawl() { crawlCalls += 1; } });
+  assert.equal(service.getConfig().municipalities.length, 33);
+  assert.deepEqual(validateCrawlOptions({}, skaneMunicipalities).municipalityIds, skaneMunicipalities.map(({ id }) => id));
+  for (const { id } of skaneMunicipalities) assert.deepEqual(await readdir(path.join(dataDirectory, id)), []);
+  assert.deepEqual(await service.list(), []);
+  assert.equal(crawlCalls, 0);
+  for (const id of ['stockholm', 'goteborg']) {
+    assert.equal(await readFile(path.join(dataDirectory, id, 'archive.json'), 'utf8'), `Historical ${id}`);
+  }
+  assert.deepEqual((await readdir(dataDirectory)).sort(), [...skaneMunicipalities.map(({ id }) => id), 'stockholm', 'goteborg'].sort());
+});
 
 test('multi-municipality runs isolate JSON and originals while the API service aggregates them after restart', async (t) => {
   const dataDirectory = await temporaryDirectory(t);

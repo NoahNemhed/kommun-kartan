@@ -205,6 +205,12 @@ metadata and any legacy records without a municipality; extracted municipal
 content is stored in the municipality folders. The API still combines records
 across the requested municipalities, and download URLs remain the same.
 
+Startup and migration create folders for all **33 Skåne municipalities**, using
+the configured registry IDs (for example `bjuv`, `bromolla`, `malmo` and
+`ostra-goinge`). A folder stays empty until that municipality has a crawl run;
+creating folders does not count as collected data. Omit `--municipality` to crawl
+all 33, or omit `municipalityIds` when starting a job through the API.
+
 To reorganize files collected with the old layout, wait for crawls to finish and
 run `npm run migrate:crawls`. Migration splits combined JSON, copies each original
 into its municipality folder, checks that its bytes match, then removes the old

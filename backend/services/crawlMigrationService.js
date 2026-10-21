@@ -1,11 +1,14 @@
 import { fileURLToPath } from 'node:url';
 import { createCrawlModel } from '../models/crawlModel.js';
 import { createDocumentModel } from '../models/documentModel.js';
+import { municipalities as configuredMunicipalities, validateSkaneRegistry } from '../crawler/municipalities.js';
 
 export async function migrateCrawlData({
   dataDirectory = fileURLToPath(new URL('../data/crawls/', import.meta.url)),
+  municipalities = configuredMunicipalities,
 } = {}) {
-  const crawls = await createCrawlModel({ dataDirectory });
+  if (municipalities === configuredMunicipalities) validateSkaneRegistry();
+  const crawls = await createCrawlModel({ dataDirectory, municipalities });
   const documents = createDocumentModel({ dataDirectory });
   const jobs = await Promise.all((await crawls.listIds()).map((id) => crawls.findById(id)));
   if (jobs.some(({ status }) => status === 'running')) throw new Error('Wait for running crawls to finish before migrating data.');

@@ -2,7 +2,7 @@ import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { ApiError } from '../errors/ApiError.js';
-import { crawlDirectory, jobIdPattern, municipalityCrawlDirectory } from './crawlStorage.js';
+import { crawlDirectory, jobIdPattern, municipalityCrawlDirectory, municipalityDirectory } from './crawlStorage.js';
 
 const collections = ['results', 'documents', 'pages', 'pdfs', 'blockedPdfs', 'duplicatePdfs', 'sites', 'errors'];
 
@@ -39,8 +39,10 @@ function partitionJob(job) {
 }
 
 // Filesystem persistence only. The service owns live jobs and restart recovery.
-export async function createCrawlModel({ dataDirectory }) {
+export async function createCrawlModel({ dataDirectory, municipalities = [] }) {
+  const directories = municipalities.map(({ id }) => municipalityDirectory(dataDirectory, id));
   await mkdir(dataDirectory, { recursive: true });
+  await Promise.all(directories.map((directory) => mkdir(directory, { recursive: true })));
   let writes = Promise.resolve();
   const savedPartitions = new Map();
 

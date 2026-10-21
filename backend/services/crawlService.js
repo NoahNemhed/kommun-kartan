@@ -17,7 +17,7 @@ export async function createCrawlService({
   crawl = crawlMunicipality,
 } = {}) {
   if (municipalities === configuredMunicipalities) validateSkaneRegistry();
-  const crawlModel = await createCrawlModel({ dataDirectory });
+  const crawlModel = await createCrawlModel({ dataDirectory, municipalities });
   const documentModel = createDocumentModel({ dataDirectory });
   const save = (job) => crawlModel.save(job);
   let activeJob = null;
