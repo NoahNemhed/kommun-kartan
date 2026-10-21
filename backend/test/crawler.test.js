@@ -54,11 +54,16 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   const dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'kommun-crawler-test-'));
   t.after(() => rm(dataDirectory, { recursive: true, force: true }));
   const requests = [];
+  const pdfBytes = Buffer.from('%PDF-1.4\nSynthetic AI policy fixture\n%%EOF');
   const fixture = createServer((req, res) => {
     requests.push(req.url);
     if (req.url === '/robots.txt') {
       res.writeHead(200, { 'content-type': 'text/plain' });
       return res.end('User-agent: *\nDisallow: /blocked\n');
+    }
+    if (req.url === '/ai-policy.pdf') {
+      res.writeHead(200, { 'content-type': 'application/pdf' });
+      return res.end(pdfBytes);
     }
     res.setHeader('content-type', 'text/html; charset=utf-8');
     if (req.url === '/') return res.end(`<html><title>Testkommun</title><body>
@@ -68,7 +73,8 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
     if (req.url === '/news') return res.end('<html><title>Nyheter</title><body><main><p>Kommunens nyheter</p><a href="/article">Framtidens tjänster</a><a href="/missing">Arkiv</a></main></body></html>');
     if (req.url === '/article') return res.end(`<html><title>Framtiden med AI</title><meta property="article:published_time" content="2026-10-01">
       <body><nav>Copilot</nav><main><h1>AI-strategi</h1><p>Vi använder artificiell intelligens och maskininlärning.</p>
-      <script>Hemlig scripttext</script><a href="/article?utm_source=duplicate#top">Samma sida</a></main></body></html>`);
+      <script>Hemlig scripttext</script><a href="/article?utm_source=duplicate#top">Samma sida</a>
+      <a href="/ai-policy.pdf">AI policy</a><a href="/blocked.pdf">AI rapport</a></main></body></html>`);
     res.writeHead(404);
     return res.end('<html><body><main>AI not found</main></body></html>');
   });
@@ -109,6 +115,20 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   assert.ok(results[0].snippets.some((snippet) => snippet.includes('artificiell intelligens')));
   assert.ok(!results[0].text.includes('Hemlig scripttext'));
   assert.ok(!results[0].matchedKeywords.includes('Copilot'));
+  const documentResponse = await fetch(`${apiUrl}${started.statusUrl}/documents`);
+  const { documents } = await documentResponse.json();
+  assert.equal(documents.length, 2);
+  const pdf = documents.find(({ contentType }) => contentType === 'application/pdf');
+  assert.equal(pdf.sourceUrl, `${sourceUrl}/ai-policy.pdf`);
+  assert.equal(pdf.sourcePageUrl, `${sourceUrl}/article`);
+  assert.equal(pdf.publishedAt, '2026-10-01');
+  assert.ok(pdf.collectedAt);
+  assert.match(pdf.sha256, /^[a-f0-9]{64}$/);
+  assert.ok(documents.some(({ id }) => id === results[0].documentId));
+  const downloaded = await fetch(`${apiUrl}${started.statusUrl}/documents/${pdf.id}/download`);
+  assert.equal(downloaded.status, 200);
+  assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), pdfBytes);
+  assert.ok(!requests.includes('/blocked.pdf'));
   for (const blocked of ['/blocked', '/file.pdf', '/offsite']) assert.ok(!requests.includes(blocked));
 
   const repeated = await service.start({ maxPagesPerMunicipality: 10 });
@@ -128,6 +148,7 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   const restarted = await createCrawlService({ dataDirectory, municipalities, crawl });
   assert.equal((await restarted.get(started.id)).status, 'interrupted');
   assert.deepEqual((await restarted.results(started.id)).results, results);
+  assert.deepEqual((await restarted.documents(started.id)).documents, documents);
   assert.equal((await restarted.list()).length, 4);
   assert.equal((await fetch(`${apiUrl}/api/crawls/not-a-job`)).status, 404);
   assert.equal((await fetch(`${apiUrl}/api/crawls`, {

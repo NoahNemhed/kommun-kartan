@@ -17,6 +17,12 @@ export function createApp(crawlService) {
   app.get('/api/crawls', async (_req, res) => res.json(await crawlService.list()));
   app.get('/api/crawls/:id', async (req, res) => res.json(await crawlService.get(req.params.id)));
   app.get('/api/crawls/:id/results', async (req, res) => res.json(await crawlService.results(req.params.id)));
+  app.get('/api/crawls/:id/documents', async (req, res) => res.json(await crawlService.documents(req.params.id)));
+  app.get('/api/crawls/:id/documents/:documentId/download', async (req, res, next) => {
+    const { filename, document } = await crawlService.documentFile(req.params.id, req.params.documentId);
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.download(filename, document.filename, (error) => { if (error) next(error); });
+  });
 
   app.use((error, _req, res, _next) => {
     if (error instanceof ApiError) return res.status(error.status).json({ error: error.message });

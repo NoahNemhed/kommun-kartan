@@ -54,6 +54,7 @@ All request fields are optional:
 | `municipalityIds` | All configured municipalities | Non-empty list of configured IDs |
 | `maxPagesPerMunicipality` | `100` | Integer, `1`–`1000` |
 | `maxDepth` | `4` | Integer, `0`–`10`; seed pages have depth `0` |
+| `maxDocumentsPerMunicipality` | `20` | Integer, `0`–`100`; linked binary documents, in addition to HTML snapshots |
 | `keywords` | Swedish/English AI keyword list | `1`–`50` strings, at most `80` characters each |
 
 Custom `keywords` replace the defaults. The defaults include AI, artificiell
@@ -74,6 +75,8 @@ match inside `mail` or `Thailand`.
 | GET | `/api/crawls` | Saved crawl summaries, newest first |
 | GET | `/api/crawls/:id` | Status, options, page/match counts and errors |
 | GET | `/api/crawls/:id/results` | `{ id, status, results: [...] }` |
+| GET | `/api/crawls/:id/documents` | Archived document metadata |
+| GET | `/api/crawls/:id/documents/:documentId/download` | Download an archived original |
 
 Statuses are `running`, `completed`, `completed_with_errors`, `failed`, and
 `interrupted`. `completed` means the configured queue, depth, or page budget
@@ -99,6 +102,17 @@ which Git ignores. They survive server restarts. A job running when the backend
 stops becomes `interrupted` on startup; start a new job to crawl again. Request
 queues are isolated per municipality/run, so repeat crawls fetch pages again.
 The service is designed for one backend process with local disk storage.
+
+Matching HTML pages are archived, along with linked PDF, Word, Excel,
+PowerPoint, OpenDocument and RTF files. A document link qualifies when its URL
+or label matches an AI keyword, or it appears on a matching page. Downloads
+use a separate bounded queue after each site's HTML crawl. Originals live in
+`data/crawls/<job-id>/documents/`; the JSON manifest records source/final URLs,
+referring page, raw publication date when available, collection timestamp,
+MIME type, byte count and SHA-256. Stored files are limited to 20 MiB each.
+HTML snapshots count separately from `maxDocumentsPerMunicipality`.
+Missing publication dates remain null. Binary document contents are not yet
+text-extracted; their AI relevance is inferred from the linking page or label.
 
 ## Municipalities and crawl scope
 
@@ -134,8 +148,8 @@ with robots.txt checks for `KommunKartanBot`, one request at a time, a two-secon
 same-domain delay, a 30-request/minute limit, one retry, and a bounded queue.
 If robots.txt cannot be fetched, Crawlee logs a warning and continues.
 
-This version extracts **server-rendered HTML**. It does not execute page
-JavaScript, parse PDF/Office documents, crawl login areas, discover unlinked
+This version extracts **server-rendered HTML** and downloads linked documents.
+It does not execute page JavaScript, text-extract PDF/Office documents, crawl login areas, discover unlinked
 pages, or guarantee exhaustive coverage. Municipal policy documents often use
 PDFs; those require a separate document extraction step. A low page budget can
 miss relevant pages even when they exist.

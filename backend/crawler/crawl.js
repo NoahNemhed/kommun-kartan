@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { CheerioCrawler, Configuration } from 'crawlee';
-import { extractArticle, keywordMatches, normalizeCrawlUrl } from './content.js';
+import { CheerioCrawler, Configuration, HttpCrawler } from 'crawlee';
+import { extractArticle, isDocumentUrl, keywordMatches, normalizeCrawlUrl } from './content.js';
+import { documentTypes, maxDocumentBytes } from './documents.js';
 
-export async function crawlMunicipality({ municipality, options, onPage, onError, onSkipped, delaySecs = 2 }) {
+export async function crawlMunicipality({ municipality, options, onPage, onDocument = async () => {}, onError, onSkipped, delaySecs = 2 }) {
+  const documentRequests = new Map();
   const queuedUrls = new Set();
   const visitedUrls = new Set();
   const queueLimit = options.maxPagesPerMunicipality * 5;
@@ -35,7 +37,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onError
         'accept-language': 'sv-SE,sv;q=0.9,en;q=0.7',
       };
     }],
-    async requestHandler({ $, request, response, contentType, enqueueLinks }) {
+    async requestHandler({ $, body, request, response, contentType, enqueueLinks }) {
       const url = normalizeCrawlUrl(request.loadedUrl || request.url, request.url, municipality.allowedHosts);
       if (!url) {
         await onError({ url: request.url, message: 'Redirected outside the configured municipal hosts.' });
@@ -49,13 +51,26 @@ export async function crawlMunicipality({ municipality, options, onPage, onError
       visitedUrls.add(url);
 
       const article = extractArticle($, options.keywords);
-      await onPage(article ? { ...article, url, crawledAt: new Date().toISOString() } : null);
+      await onPage(article ? { ...article, url, crawledAt: new Date().toISOString() } : null, article ? {
+        body, contentType: contentType.type, sourceUrl: request.url, finalUrl: url,
+        publishedAt: article.publishedAt, title: article.title,
+      } : null);
 
       // Discover links on ALL pages, including pages that don't mention AI.
       // Rank AI links first; don't remove generic navigation before discovery.
       const candidates = [];
       $('a[href]').each((_index, element) => {
         const link = $(element);
+        const documentUrl = normalizeCrawlUrl(link.attr('href'), url, municipality.allowedHosts, true);
+        if (documentUrl && isDocumentUrl(documentUrl)) {
+          if (documentRequests.size < options.maxDocumentsPerMunicipality
+            && (article || keywordMatches(`${documentUrl} ${link.text()}`, options.keywords).length)) {
+            documentRequests.set(documentUrl, { url: documentUrl, userData: {
+              sourcePageUrl: url, title: link.text().trim(), publishedAt: article?.publishedAt ?? null,
+            } });
+          }
+          return;
+        }
         const nextUrl = normalizeCrawlUrl(link.attr('href'), url, municipality.allowedHosts);
         if (!nextUrl || queuedUrls.has(nextUrl)) return;
         let decodedUrl = nextUrl;
@@ -88,5 +103,43 @@ export async function crawlMunicipality({ municipality, options, onPage, onError
   } finally {
     // Release per-run event listeners and in-memory queues.
     await config.getEventManager().close();
+  }
+
+  if (documentRequests.size) {
+    const documentConfig = new Configuration({ persistStorage: false, defaultRequestQueueId: randomUUID(), defaultKeyValueStoreId: randomUUID() });
+    const downloader = new HttpCrawler({
+      maxConcurrency: 1,
+      maxRequestsPerCrawl: options.maxDocumentsPerMunicipality,
+      sameDomainDelaySecs: delaySecs,
+      maxRequestsPerMinute: delaySecs ? 30 : 10_000,
+      maxRequestRetries: 1,
+      useSessionPool: false,
+      navigationTimeoutSecs: 30,
+      respectRobotsTxtFile: { userAgent: 'KommunKartanBot' },
+      additionalMimeTypes: Object.keys(documentTypes),
+      preNavigationHooks: [(_context, requestOptions) => {
+        requestOptions.headers = { ...requestOptions.headers, 'user-agent': 'KommunKartanBot/1.0' };
+      }],
+      async requestHandler({ request, response, body, contentType }) {
+        const finalUrl = normalizeCrawlUrl(request.loadedUrl || request.url, request.url, municipality.allowedHosts, true);
+        if (!finalUrl || response.statusCode >= 400) {
+          await onError({ url: request.url, message: !finalUrl ? 'Document redirected outside municipal hosts.' : `HTTP ${response.statusCode}` });
+          return;
+        }
+        if (!documentTypes[contentType.type] || ['text/html', 'application/xhtml+xml'].includes(contentType.type)) {
+          await onError({ url: request.url, message: 'Document returned an unsupported type or an HTML error/login page.' });
+          return;
+        }
+        if (body.length > maxDocumentBytes) {
+          await onError({ url: request.url, message: 'Document exceeds 20 MiB.' });
+          return;
+        }
+        await onDocument({ ...request.userData, body, contentType: contentType.type, sourceUrl: request.url, finalUrl });
+      },
+      async failedRequestHandler({ request }, error) { await onError({ url: request.url, message: error.message }); },
+      async onSkippedRequest({ url, reason }) { if (reason === 'robotsTxt') await onSkipped(url); },
+    }, documentConfig);
+    try { await downloader.run([...documentRequests.values()]); }
+    finally { await documentConfig.getEventManager().close(); }
   }
 }

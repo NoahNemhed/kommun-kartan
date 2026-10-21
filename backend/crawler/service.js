@@ -5,6 +5,7 @@ import path from 'node:path';
 import { crawlMunicipality } from './crawl.js';
 import { defaultKeywords } from './content.js';
 import { municipalities as configuredMunicipalities } from './municipalities.js';
+import { storeDocument } from './documents.js';
 
 export class ApiError extends Error {
   constructor(status, message) {
@@ -13,12 +14,12 @@ export class ApiError extends Error {
   }
 }
 
-const defaults = { maxPagesPerMunicipality: 100, maxDepth: 4 };
+const defaults = { maxPagesPerMunicipality: 100, maxDepth: 4, maxDocumentsPerMunicipality: 20 };
 const jobIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 export function validateCrawlOptions(input, municipalities) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ApiError(400, 'Expected a JSON object.');
-  const allowedFields = ['municipalityIds', 'keywords', 'maxPagesPerMunicipality', 'maxDepth'];
+  const allowedFields = ['municipalityIds', 'keywords', 'maxPagesPerMunicipality', 'maxDepth', 'maxDocumentsPerMunicipality'];
   if (Object.keys(input).some((key) => !allowedFields.includes(key))) throw new ApiError(400, `Allowed fields: ${allowedFields.join(', ')}.`);
   const municipalityIds = input.municipalityIds ?? municipalities.map(({ id }) => id);
   if (!Array.isArray(municipalityIds) || !municipalityIds.length
@@ -32,6 +33,10 @@ export function validateCrawlOptions(input, municipalities) {
   }
   const maxPagesPerMunicipality = input.maxPagesPerMunicipality ?? defaults.maxPagesPerMunicipality;
   const maxDepth = input.maxDepth ?? defaults.maxDepth;
+  const maxDocumentsPerMunicipality = input.maxDocumentsPerMunicipality ?? defaults.maxDocumentsPerMunicipality;
+  if (!Number.isInteger(maxDocumentsPerMunicipality) || maxDocumentsPerMunicipality < 0 || maxDocumentsPerMunicipality > 100) {
+    throw new ApiError(400, 'maxDocumentsPerMunicipality must be an integer between 0 and 100.');
+  }
   if (!Number.isInteger(maxPagesPerMunicipality) || maxPagesPerMunicipality < 1 || maxPagesPerMunicipality > 1000) {
     throw new ApiError(400, 'maxPagesPerMunicipality must be an integer between 1 and 1000.');
   }
@@ -41,12 +46,13 @@ export function validateCrawlOptions(input, municipalities) {
     keywords: [...new Set(keywords.map((keyword) => keyword.normalize('NFC').trim()))],
     maxPagesPerMunicipality,
     maxDepth,
+    maxDocumentsPerMunicipality,
   };
 }
 
 function summary(job) {
-  const { results, ...rest } = job;
-  return { ...rest, resultCount: results.length };
+  const { results, documents, ...rest } = job;
+  return { ...rest, resultCount: results.length, documentCount: documents?.length ?? 0 };
 }
 
 export async function createCrawlService({
@@ -105,11 +111,22 @@ export async function createCrawlService({
           job.errors.push({ municipalityId: municipality.id, ...error });
           await save(job);
         };
+        const recordDocument = async (source) => {
+          const document = await storeDocument(path.join(dataDirectory, job.id, 'documents'), municipality, source);
+          if (!job.documents.some(({ id }) => id === document.id)) {
+            job.documents.push(document);
+            progress.documentCount += 1;
+          }
+          await save(job);
+          return document.id;
+        };
         try {
           await crawl({
             municipality,
             options: job.options,
-            async onPage(article) {
+            onDocument: recordDocument,
+            async onPage(article, archive) {
+              if (archive) article.documentId = await recordDocument(archive);
               job.pagesCrawled += 1;
               progress.pagesCrawled += 1;
               if (article) {
@@ -176,6 +193,7 @@ export async function createCrawlService({
         robotsSkipped: 0,
         errors: [],
         results: [],
+        documents: [],
         municipalities: options.municipalityIds.map((id) => ({
           id,
           municipalityCode: municipalities.find((municipality) => municipality.id === id).municipalityCode,
@@ -187,6 +205,7 @@ export async function createCrawlService({
           failedPages: 0,
           robotsSkipped: 0,
           resultCount: 0,
+          documentCount: 0,
         })),
       };
       activeJob = job;
@@ -214,6 +233,16 @@ export async function createCrawlService({
     async results(id) {
       const job = await readJob(id);
       return { id: job.id, status: job.status, results: job.results };
+    },
+    async documents(id) {
+      const job = await readJob(id);
+      return { id: job.id, status: job.status, documents: job.documents ?? [] };
+    },
+    async documentFile(id, documentId) {
+      const job = await readJob(id);
+      const document = (job.documents ?? []).find((entry) => entry.id === documentId);
+      if (!document || !/^[a-f0-9]{64}\.[a-z0-9]+$/.test(document.filename)) throw new ApiError(404, 'Document not found.');
+      return { filename: path.join(dataDirectory, id, 'documents', document.filename), document };
     },
   };
 }
