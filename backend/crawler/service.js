@@ -4,8 +4,9 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { crawlMunicipality } from './crawl.js';
 import { defaultKeywords } from './content.js';
-import { municipalities as configuredMunicipalities } from './municipalities.js';
+import { municipalities as configuredMunicipalities, validateSkaneRegistry } from './municipalities.js';
 import { storeDocument } from './documents.js';
+import { buildCoverageReport } from './coverage.js';
 
 export class ApiError extends Error {
   constructor(status, message) {
@@ -51,7 +52,7 @@ export function validateCrawlOptions(input, municipalities) {
 }
 
 function summary(job) {
-  const { results, documents, ...rest } = job;
+  const { results, documents, pages, ...rest } = job;
   return { ...rest, resultCount: results.length, documentCount: documents?.length ?? 0 };
 }
 
@@ -60,6 +61,7 @@ export async function createCrawlService({
   municipalities = configuredMunicipalities,
   crawl = crawlMunicipality,
 } = {}) {
+  if (municipalities === configuredMunicipalities) validateSkaneRegistry();
   await mkdir(dataDirectory, { recursive: true });
   let activeJob = null;
   let writes = Promise.resolve();
@@ -93,11 +95,15 @@ export async function createCrawlService({
     if (job.status === 'running') {
       job.status = 'interrupted';
       job.finishedAt = new Date().toISOString();
+      for (const progress of job.municipalities ?? []) {
+        if (progress.status === 'running' || progress.status === 'pending') progress.status = 'interrupted';
+      }
       await save(job);
     }
   }
 
   async function run(job) {
+    let finalStatus = 'failed';
     try {
       for (const municipality of municipalities.filter(({ id }) => job.options.municipalityIds.includes(id))) {
         const progress = job.municipalities.find(({ id }) => id === municipality.id);
@@ -125,10 +131,11 @@ export async function createCrawlService({
             municipality,
             options: job.options,
             onDocument: recordDocument,
-            async onPage(article, archive) {
+            async onPage(article, archive, observation) {
               if (archive) article.documentId = await recordDocument(archive);
               job.pagesCrawled += 1;
               progress.pagesCrawled += 1;
+              if (observation) job.pages.push({ ...observation, municipalityId: municipality.id, municipalityCode: municipality.municipalityCode });
               if (article) {
                 const id = createHash('sha256').update(`${municipality.municipalityCode}:${article.url}`).digest('hex');
                 if (!job.results.some((result) => result.id === id)) {
@@ -162,16 +169,19 @@ export async function createCrawlService({
         progress.finishedAt = new Date().toISOString();
         await save(job);
       }
-      job.status = job.failedPages ? 'completed_with_errors' : 'completed';
+      finalStatus = job.failedPages ? 'completed_with_errors' : 'completed';
     } catch (error) {
-      job.status = 'failed';
+      finalStatus = 'failed';
       job.errors.push({ message: error.message });
     } finally {
       job.currentMunicipality = null;
       job.finishedAt = new Date().toISOString();
       try {
-        await save(job);
+        // Publish terminal status only after storage and the active-job lock
+        // are ready, so a client can start another run after observing it.
+        await save({ ...job, status: finalStatus });
       } finally {
+        job.status = finalStatus;
         activeJob = null;
       }
     }
@@ -197,6 +207,7 @@ export async function createCrawlService({
         errors: [],
         results: [],
         documents: [],
+        pages: [],
         municipalities: options.municipalityIds.map((id) => ({
           id,
           municipalityCode: municipalities.find((municipality) => municipality.id === id).municipalityCode,
@@ -246,6 +257,9 @@ export async function createCrawlService({
       const document = (job.documents ?? []).find((entry) => entry.id === documentId);
       if (!document || !/^[a-f0-9]{64}\.[a-z0-9]+$/.test(document.filename)) throw new ApiError(404, 'Document not found.');
       return { filename: path.join(dataDirectory, id, 'documents', document.filename), document };
+    },
+    async coverage(id) {
+      return buildCoverageReport(await readJob(id), municipalities);
     },
   };
 }

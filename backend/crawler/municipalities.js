@@ -51,3 +51,24 @@ export const municipalities = registry.map(([municipalityCode, name, domain]) =>
     `https://www.${domain}/`,
   ] : [`https://www.${domain}/`],
 }));
+
+// Independent expected set: a missing/duplicate registry row must fail startup,
+// rather than quietly reducing the denominator in an all-Skåne coverage report.
+export const skaneMunicipalityCodes = [
+  '1214', '1230', '1231', '1233', '1256', '1257', '1260', '1261', '1262', '1263', '1264',
+  '1265', '1266', '1267', '1270', '1272', '1273', '1275', '1276', '1277', '1278', '1280',
+  '1281', '1282', '1283', '1284', '1285', '1286', '1287', '1290', '1291', '1292', '1293',
+];
+
+export function validateSkaneRegistry(entries = municipalities) {
+  const codes = entries.map(({ municipalityCode }) => municipalityCode).sort();
+  if (JSON.stringify(codes) !== JSON.stringify(skaneMunicipalityCodes)
+    || new Set(entries.map(({ id }) => id)).size !== 33) {
+    throw new Error('Municipality registry must contain all 33 unique Skåne municipality codes and IDs.');
+  }
+  for (const entry of entries) {
+    if (!entry.startUrls.length || entry.startUrls.some((url) => !entry.allowedHosts.includes(new URL(url).hostname))) {
+      throw new Error(`Invalid municipal seed scope: ${entry.id}`);
+    }
+  }
+}

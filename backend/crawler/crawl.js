@@ -66,7 +66,8 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
       await onPage(article ? { ...article, url, crawledAt: new Date().toISOString() } : null, article ? {
         body, contentType: contentType.type, sourceUrl: request.url, finalUrl: url,
         publishedAt: article.publishedAt, title: article.title,
-      } : null);
+      } : null, { url, title: $('title').text().trim(), statusCode: response.statusCode,
+        crawledAt: new Date().toISOString(), contentType: contentType.type, sizeBytes: Buffer.byteLength(body) });
 
       // Discover links on ALL pages, including pages that don't mention AI.
       // Rank AI links first; don't remove generic navigation before discovery.
@@ -78,7 +79,8 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
           if (documentRequests.size < options.maxDocumentsPerMunicipality
             && (article || keywordMatches(`${documentUrl} ${link.text()}`, options.keywords).length)) {
             documentRequests.set(documentUrl, { url: documentUrl, userData: {
-              sourcePageUrl: url, title: link.text().trim(), publishedAt: article?.publishedAt ?? null,
+              sourcePageUrl: url, title: link.text().trim(), publishedAt: null,
+              sourcePagePublishedAt: article?.publishedAt ?? null,
             } });
           }
           return;
