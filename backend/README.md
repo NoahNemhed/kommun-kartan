@@ -342,23 +342,18 @@ access. IP addresses and custom ports remain restricted to the configured scope.
 
 ## Express API
 
-Start a background job from PowerShell:
+The API is read-only. Crawls and classifications run only from the command
+line (`npm run crawl`, `npm run classify`), not over HTTP; scheduled runs are
+planned. Read a finished crawl from PowerShell:
 
 ```powershell
-$body = @{
-  since = '2025'
-  limit = 200
-  maxConcurrentSites = 4
-} | ConvertTo-Json
-$job = Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/crawls `
-  -ContentType 'application/json' -Body $body
-Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)"
+$job = (Invoke-RestMethod http://localhost:3000/api/crawls)[0]
 Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)/results"
 Invoke-RestMethod "http://localhost:3000/api/crawls/$($job.id)/pdfs"
 ```
 
-A start returns HTTP `202` with a job ID and status/results URLs. One job runs at
-a time; another start returns `409`. All input fields are optional:
+One crawl runs at a time per process. The crawl service (`crawlService.start`,
+used by `scripts/crawl.js`) accepts these options, all optional:
 
 | Field | Default | Values |
 | --- | --- | --- |
@@ -379,13 +374,12 @@ their values must agree. Failed HTML attempts and retries share the same page
 reservation; sitemap/robots requests and PDFs are excluded from the HTML budget.
 The legacy `maxPagesPerMunicipality` and `maxDocumentsPerMunicipality` option
 names also control the separate Dataportal run. Dataportal is always scheduled;
-it cannot be disabled through request options.
+it cannot be disabled through options.
 
 | Method | Path | Response |
 | --- | --- | --- |
 | GET | `/`, `/health` | Welcome / health check |
 | GET | `/api/crawler/config` | Municipality registry, required external sources, source policy, keywords and defaults |
-| POST | `/api/crawls` | Start a background job |
 | GET | `/api/crawls` | Saved job summaries |
 | GET | `/api/crawls/:id` | Status, site progress, counts, errors and blocked PDFs |
 | GET | `/api/crawls/:id/results` | Matching HTML and PDF source records |
@@ -407,8 +401,6 @@ Classification:
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `POST` | `/api/classifications` | Start a run; body `{ "municipalityIds": ["malmo"], "missingOnly": true }`, both optional (`{}` is all). 202, 409 if one is running, 503 without `GEMINI_API_KEY` |
-| `GET` | `/api/classifications/run` | Progress of the current or last run |
 | `GET` | `/api/classifications` | Latest classification of every municipality |
 | `GET` | `/api/classifications/:municipalityId` | One municipality's points, evidence and sources |
 | `GET` | `/api/app/municipalities` | The classifications in the Android app's format (`version`, `municipalities[]` with scores, points and sources) |

@@ -96,14 +96,10 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   assert.deepEqual(await (await fetch(apiUrl)).json(), { message: 'Kommun-kartan API' });
   const config = await (await fetch(`${apiUrl}/api/crawler/config`)).json();
   assert.equal(config.municipalities[0].id, 'test');
-  const startResponse = await fetch(`${apiUrl}/api/crawls`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ maxPagesPerMunicipality: 10 }),
-  });
-  assert.equal(startResponse.status, 202);
-  const started = await startResponse.json();
-  assert.equal(startResponse.headers.get('location'), started.statusUrl);
-  const conflict = await fetch(`${apiUrl}/api/crawls`, { method: 'POST' });
-  assert.equal(conflict.status, 409);
+  assert.equal((await fetch(`${apiUrl}/api/crawls`, { method: 'POST' })).status, 404, 'crawls only start from the command line');
+  const started = await service.start({ maxPagesPerMunicipality: 10 });
+  const statusUrl = `/api/crawls/${started.id}`;
+  await assert.rejects(service.start({}), { status: 409 });
   const completed = await waitForJob(service, started.id);
   assert.equal(completed.status, 'completed_with_errors');
   assert.equal(completed.pagesCrawled, 3);
@@ -111,7 +107,7 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   assert.equal(completed.municipalities[0].pagesCrawled, 3);
   assert.equal(completed.municipalities[0].resultCount, 1);
   assert.ok(completed.robotsSkipped >= 1);
-  const status = await (await fetch(`${apiUrl}${started.statusUrl}`)).json();
+  const status = await (await fetch(`${apiUrl}${statusUrl}`)).json();
   assert.equal(status.id, started.id);
   assert.equal(status.resultCount, 1);
   assert.equal(status.documentCount, 2);
@@ -119,11 +115,11 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   for (const field of ['results', 'documents', 'pages', 'pdfs']) assert.ok(!(field in status));
   const listed = await (await fetch(`${apiUrl}/api/crawls`)).json();
   assert.deepEqual(listed, [status]);
-  const coverage = await (await fetch(`${apiUrl}${started.statusUrl}/coverage`)).json();
+  const coverage = await (await fetch(`${apiUrl}${statusUrl}/coverage`)).json();
   assert.equal(coverage.collectedCount, 1);
   assert.equal(coverage.allMunicipalitiesCollected, true);
   assert.equal(coverage.municipalities[0].sourcePages.length, 3);
-  const { results } = await (await fetch(`${apiUrl}${started.resultsUrl}`)).json();
+  const { results } = await (await fetch(`${apiUrl}${statusUrl}/results`)).json();
   assert.equal(results.length, 1);
   assert.equal(results[0].municipalityCode, '0000');
   assert.equal(results[0].id, createHash('sha256').update(`0000:${results[0].url}`).digest('hex'));
@@ -133,7 +129,7 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   assert.ok(results[0].snippets.some((snippet) => snippet.includes('artificiell intelligens')));
   assert.ok(!results[0].text.includes('Hemlig scripttext'));
   assert.ok(!results[0].matchedKeywords.includes('Copilot'));
-  const documentResponse = await fetch(`${apiUrl}${started.statusUrl}/documents`);
+  const documentResponse = await fetch(`${apiUrl}${statusUrl}/documents`);
   const { documents } = await documentResponse.json();
   assert.equal(documents.length, 2);
   const pdf = documents.find(({ contentType }) => contentType === 'application/pdf');
@@ -142,7 +138,7 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   assert.equal(pdf.sourcePageUrl, `${sourceUrl}/article`);
   assert.equal(pdf.publishedAt, null);
   assert.equal(pdf.sourcePagePublishedAt, '2026-10-01');
-  const pdfResults = await (await fetch(`${apiUrl}${started.statusUrl}/pdfs`)).json();
+  const pdfResults = await (await fetch(`${apiUrl}${statusUrl}/pdfs`)).json();
   assert.equal(pdfResults.pdfs.length, 1);
   assert.equal(pdfResults.pdfs[0].documentId, pdf.id);
   assert.equal(pdfResults.pdfs[0].pages[0].method, 'text');
@@ -152,12 +148,12 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   assert.ok(pdf.collectedAt);
   assert.match(pdf.sha256, /^[a-f0-9]{64}$/);
   assert.ok(documents.some(({ id }) => id === results[0].documentId));
-  const downloaded = await fetch(`${apiUrl}${started.statusUrl}/documents/${pdf.id}/download`);
+  const downloaded = await fetch(`${apiUrl}${statusUrl}/documents/${pdf.id}/download`);
   assert.equal(downloaded.status, 200);
   assert.equal(downloaded.headers.get('x-content-type-options'), 'nosniff');
   assert.ok(downloaded.headers.get('content-disposition').includes(pdf.filename));
   assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), pdfBytes);
-  const missingDocument = await fetch(`${apiUrl}${started.statusUrl}/documents/missing/download`);
+  const missingDocument = await fetch(`${apiUrl}${statusUrl}/documents/missing/download`);
   assert.equal(missingDocument.status, 404);
   assert.deepEqual(await missingDocument.json(), { error: 'Document not found.' });
   assert.ok(!requests.includes('/blocked.pdf'));
@@ -183,14 +179,4 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   assert.deepEqual((await restarted.documents(started.id)).documents, documents);
   assert.equal((await restarted.list()).length, 4);
   assert.equal((await fetch(`${apiUrl}/api/crawls/not-a-job`)).status, 404);
-  const malformed = await fetch(`${apiUrl}/api/crawls`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{invalid',
-  });
-  assert.equal(malformed.status, 400);
-  assert.deepEqual(await malformed.json(), { error: 'Invalid JSON request body.' });
-  const oversized = await fetch(`${apiUrl}/api/crawls`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keywords: ['x'.repeat(33 * 1024)] }),
-  });
-  assert.equal(oversized.status, 413);
-  assert.deepEqual(await oversized.json(), { error: 'Request body exceeds 32 KB.' });
 });

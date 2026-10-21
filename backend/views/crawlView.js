@@ -5,8 +5,3 @@ export function crawlSummary(job) {
   return { ...rest, resultCount: results?.length ?? rest.resultCount ?? 0,
     documentCount: documents?.length ?? rest.documentCount ?? 0, pdfCount: pdfs?.length ?? rest.pdfCount ?? 0 };
 }
-
-export function startedCrawlView(job) {
-  const statusUrl = `/api/crawls/${job.id}`;
-  return { ...job, statusUrl, resultsUrl: `${statusUrl}/results` };
-}

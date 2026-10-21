@@ -10,7 +10,6 @@ export function createRoutes(crawlService, classificationService) {
   router.get('/', welcome);
   router.get('/health', health);
   router.get('/api/crawler/config', crawl.config);
-  router.post('/api/crawls', crawl.start);
   router.get('/api/crawls', crawl.list);
   router.get('/api/crawls/:id', crawl.get);
   router.get('/api/crawls/:id/results', crawl.results);
@@ -21,9 +20,7 @@ export function createRoutes(crawlService, classificationService) {
 
   if (classificationService) {
     const classification = createClassificationController(classificationService);
-    router.post('/api/classifications', classification.start);
     router.get('/api/classifications', classification.list);
-    router.get('/api/classifications/run', classification.status);
     router.get('/api/classifications/:municipalityId', classification.get);
     router.get('/api/app/municipalities', classification.app);
   }

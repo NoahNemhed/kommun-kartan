@@ -30,7 +30,6 @@ export function createClassificationService({
   const model = firestore ? createFirestoreClassificationModel({ db: firestore }) : createClassificationModel({ directory });
   let client = gemini;
   let activeRun = null;
-  let lastRun = null;
 
   function geminiClient() {
     try { client ??= createGeminiClient(); }
@@ -120,38 +119,21 @@ export function createClassificationService({
     return job;
   }
 
-  function begin(input) {
-    if (activeRun) throw new ApiError(409, 'A classification is already running.');
-    const { municipalityIds, missingOnly } = validateClassificationInput(input ?? {}, municipalities);
-    const gemini = geminiClient();
-    const job = { id: randomUUID(), status: 'running', startedAt: new Date().toISOString(), finishedAt: null, model: gemini.model, promptVersion, missingOnly,
-      municipalities: municipalityIds.map((id) => ({ id, status: 'pending' })) };
-    activeRun = job;
-    return { job, municipalityIds, gemini };
-  }
-
-  function finish(job) {
-    lastRun = job;
-    activeRun = null;
-    return job;
-  }
-
   return {
-    // Starts in the background (HTTP API); poll status().
-    start(input) {
-      const { job, municipalityIds, gemini } = begin(input);
-      run(job, municipalityIds, gemini).then(finish);
-      return job;
-    },
-    // Waits for the result (command line).
+    // Classifies the given municipalities (all by default) and waits for the
+    // result. Runs from the command line (npm run classify).
     async classify(input, { onProgress } = {}) {
-      const { job, municipalityIds, gemini } = begin(input);
-      return finish(await run(job, municipalityIds, gemini, onProgress));
-    },
-    status() {
-      const job = activeRun ?? lastRun;
-      if (!job) throw new ApiError(404, 'No classification has run since the server started.');
-      return job;
+      if (activeRun) throw new ApiError(409, 'A classification is already running.');
+      const { municipalityIds, missingOnly } = validateClassificationInput(input ?? {}, municipalities);
+      const gemini = geminiClient();
+      const job = { id: randomUUID(), status: 'running', startedAt: new Date().toISOString(), finishedAt: null, model: gemini.model, promptVersion, missingOnly,
+        municipalities: municipalityIds.map((id) => ({ id, status: 'pending' })) };
+      activeRun = job;
+      try {
+        return await run(job, municipalityIds, gemini, onProgress);
+      } finally {
+        activeRun = null;
+      }
     },
     async list() {
       return (await model.list()).sort((a, b) => a.municipalityCode.localeCompare(b.municipalityCode));

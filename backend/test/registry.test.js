@@ -4,11 +4,12 @@ import test from 'node:test';
 import { municipalities, registrySource, validateSkaneRegistry } from '../crawler/municipalities.js';
 
 test('all 33 Skåne municipalities have unique codes, IDs and official websites', async () => {
-  const { scores } = JSON.parse(await readFile(new URL('../../app/src/main/assets/municipality_scores.json', import.meta.url), 'utf8'));
+  // The app's map of Skåne lists the same 33 municipalities.
+  const { features } = JSON.parse(await readFile(new URL('../../app/src/main/assets/skane.geojson', import.meta.url), 'utf8'));
   assert.equal(municipalities.length, 33);
   assert.equal(new Set(municipalities.map(({ id }) => id)).size, 33);
   assert.equal(new Set(municipalities.map(({ municipalityCode }) => municipalityCode)).size, 33);
-  assert.deepEqual(municipalities.map(({ municipalityCode, name }) => [municipalityCode, name]).sort(), scores.map(({ municipalityCode, municipalityName }) => [municipalityCode, municipalityName]).sort());
+  assert.deepEqual(municipalities.map(({ municipalityCode, name }) => [municipalityCode, name]).sort(), features.map(({ properties }) => [properties.kommunkod, properties.kommunnamn]).sort());
   for (const municipality of municipalities) {
     assert.match(municipality.municipalityCode, /^12\d{2}$/);
     assert.equal(new URL(municipality.websiteUrl).protocol, 'https:');

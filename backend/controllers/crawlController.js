@@ -1,14 +1,7 @@
-import { startedCrawlView } from '../views/crawlView.js';
-
 export function createCrawlController(crawlService) {
   return {
     config(_req, res) {
       res.json(crawlService.getConfig());
-    },
-    async start(req, res) {
-      const job = await crawlService.start(req.body ?? {});
-      const response = startedCrawlView(job);
-      res.status(202).location(response.statusUrl).json(response);
     },
     async list(_req, res) {
       res.json(await crawlService.list());
