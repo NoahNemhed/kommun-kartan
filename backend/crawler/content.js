@@ -72,12 +72,14 @@ export function extractArticle($, keywords) {
 
 const nonHtmlFile = /\.(?:pdf|docx?|xlsx?|pptx?|zip|rar|7z|png|jpe?g|gif|webp|svg|ico|mp[34]|wav|css|js|xml|json|csv|ics|eps)(?:$|\/)/i;
 
-export function normalizeCrawlUrl(value, baseUrl, allowedHosts) {
+export const isDocumentUrl = (value) => /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf)(?:$|[?#])/i.test(value);
+
+export function normalizeCrawlUrl(value, baseUrl, allowedHosts, allowDocuments = false) {
   try {
     const url = new URL(value, baseUrl);
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
     if (!allowedHosts.includes(url.hostname) || url.port !== new URL(baseUrl).port) return null;
-    if (nonHtmlFile.test(url.pathname)) return null;
+    if (nonHtmlFile.test(url.pathname) && !(allowDocuments && isDocumentUrl(url.href))) return null;
     url.hash = '';
     for (const key of [...url.searchParams.keys()]) {
       if (/^(utm_|fbclid$|gclid$)/i.test(key)) url.searchParams.delete(key);
