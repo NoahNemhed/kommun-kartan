@@ -7,11 +7,12 @@ import { failureDetails, isChallengePage } from './failures.js';
 import { aiLinkScore, decoded, discoverSitemap, isBeforeSince, pdfIdentity, siteKey } from './discovery.js';
 import { createPdfProcessor } from './pdf.js';
 import { prepareEmbeddedPage } from './embedded-content.js';
-import { createRenderPolicy, isClientRenderedShell, readableText, renderLaunchContext } from './rendering.js';
+import { createRenderPolicy, isClientRenderedShell, readableText, renderLaunchContext, withBrowserSlot } from './rendering.js';
 
 export async function crawlMunicipality({ municipality, options, onPage, onDocument = async () => {},
   onPdf = async () => {}, onBlockedPdf = async () => {}, onDuplicatePdf = async () => {},
-  onSite = async () => {}, onError, onSkipped, delaySecs = 1, pdfProcessor: suppliedProcessor }) {
+  onSite = async () => {}, onError, onSkipped, delaySecs = 1, pdfProcessor: suppliedProcessor,
+  launchContext = renderLaunchContext }) {
   const limit = options.maxPagesPerMunicipality ?? options.limit ?? null;
   const fallbackPageCap = options.maxPagesPerSite ?? 2000;
   const since = options.since ?? '2025-01-01';
@@ -21,6 +22,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
   const maxPdfsOnAiPage = options.maxPdfsPerAiPage ?? 5;
   const renderEnabled = options.render !== false;
   const isDataportal = municipality.id === 'dataportal' && municipality.type === 'external';
+  let renderFailure = null;
   const client = new MunicipalHttpClient(municipality, { delayMs: delaySecs * 1000 });
   const processor = suppliedProcessor ?? createPdfProcessor({ ocrEnabled: options.ocr !== false });
   const sites = new Map();
@@ -208,7 +210,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
     return new PlaywrightCrawler({
       requestQueue: site.renderQueue, maxConcurrency: 1, maxRequestRetries: 2,
       useSessionPool: false, navigationTimeoutSecs: 60, requestHandlerTimeoutSecs: 120,
-      respectRobotsTxtFile: false, launchContext: renderLaunchContext,
+      respectRobotsTxtFile: false, launchContext,
       browserPoolOptions: { useFingerprints: false },
       preNavigationHooks: [async ({ page }) => {
         await page.setExtraHTTPHeaders({ 'accept-language': 'sv-SE,sv;q=0.9,en;q=0.7' });
@@ -298,13 +300,14 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
           visitedPages.add(identity);
           const embedded = prepareEmbeddedPage($, municipality);
           if (!embedded && isClientRenderedShell($)) {
-            if (renderEnabled) {
+            if (renderEnabled && !renderFailure) {
               // Render client-side apps in a browser; the HTML attempt is already counted.
               await site.renderQueue.addRequest({ url, uniqueKey: `render:${identity}`,
                 userData: { ...request.userData, kind: 'render', reserved: true } });
               return;
             }
-            await onError({ url, code: 'client_rendered_page', message: 'Page content requires JavaScript and rendering is disabled.' });
+            await onError(renderFailure ? { url, code: 'render_failed', message: renderFailure }
+              : { url, code: 'client_rendered_page', message: 'Page content requires JavaScript and rendering is disabled.' });
           } else if (isDataportal && !readableText($)) {
             await onError({ url, code: 'empty_source_content', message: 'Dataportal returned no readable HTML or embedded page content.' });
           }
@@ -317,14 +320,24 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
         await crawler.run();
         await Promise.all([...site.adds]);
         if (!await site.renderQueue.isFinished()) {
-          await createRenderer(site, config).run();
+          try { await withBrowserSlot(() => createRenderer(site, config).run()); }
+          catch (error) {
+            // A browser that cannot start must not fail the site's HTML crawl.
+            // Stop rendering for this source and report every page left unrendered.
+            renderFailure = `Browser rendering failed: ${[error.message, error.cause?.message].filter(Boolean).join(' ').slice(0, 2000)}`;
+            for (let pending; (pending = await site.renderQueue.fetchNextRequest());) {
+              await onError({ url: pending.url, code: 'render_failed', message: renderFailure });
+              await site.renderQueue.markRequestHandled(pending);
+            }
+          }
           await Promise.all([...site.adds]);
         }
       } while (!await site.queue.isFinished() || !await site.renderQueue.isFinished());
       site.status = site.pending.length ? 'queued' : site.pageLimitReached ? 'limited' : 'completed';
     } catch (error) {
       site.status = 'failed';
-      await onError({ url: site.origin, code: 'site_failed', message: error.message });
+      await onError({ url: site.origin, code: 'site_failed', message: error.message,
+        ...(error.cause ? { cause: String(error.cause.message ?? error.cause).slice(0, 2000) } : {}) });
     } finally {
       site.running = false;
       site.queue = null;

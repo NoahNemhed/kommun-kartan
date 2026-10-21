@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { load } from 'cheerio';
 import { crawlMunicipality } from '../crawler/crawl.js';
-import { isClientRenderedShell } from '../crawler/rendering.js';
+import { isClientRenderedShell, withBrowserSlot } from '../crawler/rendering.js';
 
 async function listen(server, host) {
   server.listen(0, host);
@@ -46,7 +48,7 @@ async function reactLikeSite(t) {
   return { base, requests, outside };
 }
 
-async function crawl(base, options) {
+async function crawl(base, options, extra = {}) {
   const result = { articles: [], archives: [], errors: [], sites: [] };
   await crawlMunicipality({
     municipality: { id: 'testkommun', allowedHosts: ['127.0.0.1'], startUrls: [`${base}/`] },
@@ -56,6 +58,7 @@ async function crawl(base, options) {
     async onSite(site) { result.sites.push(site); },
     async onError(error) { result.errors.push(error); },
     async onSkipped() {},
+    ...extra,
   });
   return result;
 }
@@ -92,4 +95,29 @@ test('with rendering disabled a client-rendered page is reported instead of coun
   assert.deepEqual(articles, []);
   assert.deepEqual(errors.map(({ code, url }) => ({ code, url })), [{ code: 'client_rendered_page', url: `${base}/` }]);
   assert.ok(!requests.includes('/app.js'), 'no browser ran');
+});
+
+test('a browser that cannot start is reported per page and does not fail the site', { timeout: 60_000 }, async (t) => {
+  const { base } = await reactLikeSite(t);
+  const launchContext = { launchOptions: { headless: true, executablePath: path.join(os.tmpdir(), 'missing-chromium.exe') } };
+  const { articles, errors, sites } = await crawl(base, {}, { launchContext });
+  assert.deepEqual(articles, []);
+  assert.deepEqual(errors.map(({ code, url }) => ({ code, url })), [{ code: 'render_failed', url: `${base}/` }]);
+  assert.match(errors[0].message, /^Browser rendering failed: /);
+  assert.equal(sites.at(-1).status, 'completed');
+});
+
+test('only one browser runs at a time across sites', async () => {
+  let active = 0;
+  let peak = 0;
+  const task = () => withBrowserSlot(async () => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    active -= 1;
+  });
+  await Promise.all([task(), task(), task()]);
+  assert.equal(peak, 1);
+  await assert.rejects(withBrowserSlot(async () => { throw new Error('launch failed'); }), /launch failed/);
+  await withBrowserSlot(async () => {}); // A failed task releases its slot.
 });

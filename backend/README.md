@@ -5,11 +5,35 @@ Express + Crawlee in JavaScript. Requires Node.js **22.3 or newer**.
 ```sh
 cd backend
 npm install
-npx playwright install chromium
 npm start
 ```
 
-Chromium is used only to render client-side JavaScript pages (see below).
+`npm install` also downloads Chromium's headless shell into `backend/.playwright/`
+(Git-ignored). It is used only to render client-side JavaScript pages (see below).
+Set `PLAYWRIGHT_BROWSERS_PATH` to use another browser directory.
+
+## Deploy on Render
+
+Use a **Node** web service (no Docker needed):
+
+| Setting | Value |
+| --- | --- |
+| Root Directory | `backend` |
+| Build Command | `npm install` |
+| Start Command | `npm start` |
+| Health Check Path | `/health` |
+
+The build installs Chromium inside the project directory, which Render keeps
+for runtime; no environment variables are required. Render sets `PORT`.
+
+- Attach a persistent disk at `/opt/render/project/src/backend/data`, or crawl
+  results and archived originals are lost on every deploy or restart.
+- Free instances sleep when idle and stop a running crawl; use a paid instance
+  for crawls. Only one browser runs at a time per process to bound memory;
+  a 512 MB instance is tight with OCR and rendering, so prefer 1 GB or more.
+- Render's Node environment cannot install OS packages. If Chromium cannot start
+  there, crawls continue and affected pages are listed as `render_failed` with
+  the launch error. Start with `render: false` to skip rendering entirely.
 
 The API listens on `PORT` (default `3000`). Use `npm run dev` for automatic
 restarts. The backend stores JSON and archived originals locally; database and
@@ -151,8 +175,11 @@ Scripts on other domains (for example a CDN) are blocked, so an app that depends
 on them may still render empty; it is then reported as `empty_source_content`.
 A render does not consume another HTML attempt from `--limit`. The archived
 original of a rendered page is the rendered HTML, since the fetched shell has no
-content. Site progress includes `pagesRendered`. A site starts its own browser
-only when it has a client-rendered page.
+content. Site progress includes `pagesRendered`. A browser starts only when a
+client-rendered page is found, and only one runs at a time per process. If it
+cannot start, the HTML crawl continues: remaining pages for that source are
+listed as `render_failed` with the launch error, and rendering is skipped for
+the rest of that source.
 
 Word, Excel, PowerPoint, OpenDocument and RTF attachments can still be archived
 when explicitly selected from relevant pages. Only PDFs receive text extraction.
