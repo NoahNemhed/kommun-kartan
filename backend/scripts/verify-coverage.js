@@ -1,3 +1,4 @@
+import '../config/env.js';
 import { createCrawlService } from '../services/crawlService.js';
 
 try {

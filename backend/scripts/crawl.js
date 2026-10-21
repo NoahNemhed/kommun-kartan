@@ -1,3 +1,4 @@
+import '../config/env.js';
 import { parseArgs } from 'node:util';
 import { createCrawlService } from '../services/crawlService.js';
 

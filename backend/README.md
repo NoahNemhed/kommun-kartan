@@ -209,11 +209,17 @@ pdfCache/{sha256}                 extracted PDF page text
 - Text is capped to fit Firestore's 1 MiB document limit and flagged
   `textTruncated`. Results keep `reviewStatus` for later processing steps.
 
-Setup: create a Firestore database in the Firebase console (project
-`kommunkartan-5d42b`, a European location), then create a service account key
-under *Project settings → Service accounts* and set the variables above. Locally,
-`gcloud auth application-default login` can replace `FIREBASE_SERVICE_ACCOUNT`.
-`firestore.rules` denies all client access; the backend's Admin SDK bypasses it.
+The `(default)` database exists in project `kommunkartan-5d42b` (location
+`eur3`, free tier), and `firestore.rules` is deployed: it denies all client
+access, and the backend's Admin SDK bypasses it.
+
+Local setup: create a service account key under *Project settings → Service
+accounts → Generate new private key*, save it as
+`backend/firebase-service-account.json` (ignored by Git), and copy
+`.env.example` to `.env`. `npm start`, `npm run crawl` and the verify/audit
+scripts load `backend/.env`; variables already set in the environment win, and
+`npm test` ignores it. On Render, set `FIREBASE_SERVICE_ACCOUNT` to the key JSON
+instead of using a file.
 
 ## Client-rendered pages (Playwright)
 
