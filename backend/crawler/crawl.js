@@ -1,7 +1,7 @@
 ﻿import { createHash, randomUUID } from 'node:crypto';
 import { CheerioCrawler, Configuration, NonRetryableError, RequestQueue } from 'crawlee';
 import { extractArticle, isDocumentUrl, isPdfUrl, normalizeCrawlUrl } from './content.js';
-import { documentTypes } from './documents.js';
+import { documentTypes } from '../config/documents.js';
 import { MunicipalHttpClient } from './http-client.js';
 import { failureDetails, isChallengePage } from './failures.js';
 import { aiLinkScore, decoded, discoverSitemap, isBeforeSince, pdfIdentity, siteKey } from './discovery.js';

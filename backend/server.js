@@ -1,5 +1,5 @@
 import { createApp } from './app.js';
-import { createCrawlService } from './crawler/service.js';
+import { createCrawlService } from './services/crawlService.js';
 
 const crawlService = await createCrawlService();
 const app = createApp(crawlService);

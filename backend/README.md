@@ -12,6 +12,36 @@ The API listens on `PORT` (default `3000`). Use `npm run dev` for automatic
 restarts. The backend stores JSON and archived originals locally; database and
 AI-model integrations are separate from this collection pipeline.
 
+## Backend structure (MVC)
+
+```text
+backend/
+  server.js       # Create the crawl service and start listening
+  app.js          # Compose Express middleware and routes
+  routes/         # Map URLs and HTTP methods to controllers
+  controllers/    # Handle requests, response codes and downloads
+  models/         # Persist crawl manifests and archived documents
+  views/          # JSON summaries and start-response links
+  services/       # Coordinate jobs, progress and restart recovery
+  validators/     # Validate crawl options for both HTTP and CLI calls
+  config/         # Crawl defaults, document types and size limits
+  middleware/     # Shared HTTP error handling
+  errors/         # Application error types
+  crawler/        # Crawlee engine, discovery, extraction, robots and OCR
+  scripts/        # CLI commands using the same service as the API
+  test/           # Automated tests
+```
+
+Requests flow through **routes → controllers → services → models**. This API's
+views are JSON serializers, shared with CLI consumers; it does not render HTML
+templates. Controllers own HTTP concerns, and models own filesystem access.
+The crawler engine remains independent of Express.
+
+`createApp(crawlService)` accepts a service instance, and `createCrawlService`
+accepts a data directory, municipality registry and crawl function for testing.
+Existing endpoints, JSON formats, CLI commands and `data/crawls/` paths are
+preserved, so saved crawl files need no migration.
+
 ## Run a crawl
 
 Start with a bounded run:
