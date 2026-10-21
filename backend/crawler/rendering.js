@@ -1,3 +1,4 @@
+import './browsers.js';
 import { botName } from './http-client.js';
 
 // Rendering only needs the DOM text and links. Skipping these resource types
@@ -50,6 +51,17 @@ export function createRenderPolicy(client) {
       return route.fulfill({ response });
     },
   };
+}
+
+// One browser per process at a time bounds memory on small hosts; like OCR,
+// rendering is rare enough that sites can wait for each other.
+let browserTail = Promise.resolve();
+export async function withBrowserSlot(task) {
+  const previous = browserTail;
+  let release;
+  browserTail = new Promise((resolve) => { release = resolve; });
+  await previous;
+  try { return await task(); } finally { release(); }
 }
 
 export const renderLaunchContext = {
