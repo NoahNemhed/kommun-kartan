@@ -12,6 +12,7 @@ const { values } = parseArgs({ options: {
   'max-documents': { type: 'string' },
   concurrency: { type: 'string' },
   'no-ocr': { type: 'boolean' },
+  'no-render': { type: 'boolean' },
 } });
 try {
   if (values.municipality !== undefined) {
@@ -27,6 +28,7 @@ try {
   if (values['max-documents']) input.maxDocumentsPerMunicipality = Number(values['max-documents']);
   if (values.concurrency) input.maxConcurrentSites = Number(values.concurrency);
   if (values['no-ocr']) input.ocr = false;
+  if (values['no-render']) input.render = false;
   const job = await service.start(input);
   console.log(`Crawl ${job.id}`);
   let status;

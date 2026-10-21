@@ -5,8 +5,11 @@ Express + Crawlee in JavaScript. Requires Node.js **22.3 or newer**.
 ```sh
 cd backend
 npm install
+npx playwright install chromium
 npm start
 ```
+
+Chromium is used only to render client-side JavaScript pages (see below).
 
 The API listens on `PORT` (default `3000`). Use `npm run dev` for automatic
 restarts. The backend stores JSON and archived originals locally; database and
@@ -77,6 +80,7 @@ Other CLI options:
 - `--max-documents=1000`: maximum selected binary downloads per source.
 - `--max-depth=10`: maximum link depth within a site; sitemap URLs start at depth 0.
 - `--no-ocr`: disable OCR, with affected PDF pages marked `ocr_disabled`.
+- `--no-render`: disable browser rendering; client-rendered pages are reported as `client_rendered_page`.
 - `--max-pages`: legacy alias for the HTML `--limit` budget.
 
 ## How collection works
@@ -127,6 +131,28 @@ This does not fetch underlying datasets or run Dataportal's catalog APIs.
    characters are rendered and OCR'd with Swedish + English Tesseract. The
    original OCR text is retained, including possible recognition mistakes.
    Only one OCR worker runs at a time to bound memory use.
+
+## Client-rendered pages (Playwright)
+
+Pages are fetched as static HTML with Crawlee's `CheerioCrawler` first. When a
+page is a client-rendered shell (a script-driven app such as React without
+server rendering: scripts present and fewer than 50 readable characters), the
+URL is rendered once in headless Chromium with Crawlee's `PlaywrightCrawler`.
+Text and links are then read from the rendered DOM, and the record gets
+`extractionMethod: "browser_rendered"`. Links found there are crawled normally.
+Server-rendered pages, including server-rendered React/Next.js, never start a
+browser. Dataportal's embedded Next.js JSON is still read first.
+
+Every browser request goes through the same policy as other requests: municipal
+scope, robots rules and the one-request-per-second site pacing. Requests are
+fetched without following redirects, and each redirect target is checked before
+the browser follows it. Images, media, fonts and stylesheets are skipped.
+Scripts on other domains (for example a CDN) are blocked, so an app that depends
+on them may still render empty; it is then reported as `empty_source_content`.
+A render does not consume another HTML attempt from `--limit`. The archived
+original of a rendered page is the rendered HTML, since the fetched shell has no
+content. Site progress includes `pagesRendered`. A site starts its own browser
+only when it has a client-rendered page.
 
 Word, Excel, PowerPoint, OpenDocument and RTF attachments can still be archived
 when explicitly selected from relevant pages. Only PDFs receive text extraction.
@@ -185,6 +211,7 @@ a time; another start returns `409`. All input fields are optional:
 | `maxPdfsPerAiPage` | `5` | Neutral PDFs per matching page, `0`–`5` |
 | `keywords` | Built-in Swedish/English AI terms | `1`–`50` strings, max 80 characters each |
 | `ocr` | `true` | Enable OCR for sparse-text PDF pages |
+| `render` | `true` | Render client-side JavaScript pages in headless Chromium |
 
 Custom keywords replace the defaults. If both global limit aliases are supplied,
 their values must agree. Failed HTML attempts and retries share the same page
@@ -307,7 +334,8 @@ The [official municipality directory](https://skaneskommuner.se/skanes-kommuner/
 is retained as registry provenance. `GET /api/crawler/config` returns the current
 URLs for all required municipal and external sources.
 
-The crawler does not execute page JavaScript, enter login areas, discover
+The crawler executes page JavaScript only for detected client-rendered shells,
+and blocks their requests to other domains. It does not enter login areas, discover
 unlinked subdomain names or follow municipal companies on separate domains.
 Neutral meeting documents outside the five-attachment selection may contain AI
 material and still be missed. Use `--since=2023` to include older archive URLs.
