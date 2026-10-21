@@ -64,13 +64,15 @@ export async function crawlMunicipality({ municipality, options, onPage, onError
         candidates.push({ url: nextUrl, score });
       });
       candidates.sort((a, b) => b.score - a.score);
+      const priorityUrls = [];
       const urls = [];
       for (const candidate of candidates) {
         if (queuedUrls.size >= queueLimit) break;
         if (queuedUrls.has(candidate.url)) continue;
         queuedUrls.add(candidate.url);
-        urls.push(candidate.url);
+        (candidate.score ? priorityUrls : urls).push(candidate.url);
       }
+      await enqueueLinks({ urls: priorityUrls, strategy: 'all', forefront: true });
       await enqueueLinks({ urls, strategy: 'all' });
     },
     async failedRequestHandler({ request }, error) {

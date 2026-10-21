@@ -13,6 +13,16 @@ for automatic restarts and `npm test` for the offline integration tests.
 
 ## Start a crawl
 
+Use the Express API below, or run the same pipeline directly from `backend`:
+
+```sh
+npm run crawl -- --municipality malmo,lund --max-pages 20 --max-depth 3
+```
+
+Omit `--municipality` to crawl all 33 configured municipalities. Each saved job
+includes per-municipality progress, page counts, matches and errors. Run one
+backend/CLI process at a time against the same data directory.
+
 Run these commands in a second PowerShell terminal while the server is running:
 
 ```powershell
