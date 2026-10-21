@@ -13,8 +13,8 @@ export function createClassificationController(classificationService) {
     async get(req, res) {
       res.json(await classificationService.get(req.params.municipalityId));
     },
-    async export(_req, res) {
-      res.json(await classificationService.exportForApp());
+    async app(_req, res) {
+      res.json(await classificationService.forApp());
     },
   };
 }

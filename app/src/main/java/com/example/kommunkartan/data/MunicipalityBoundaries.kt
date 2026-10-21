@@ -1,15 +1,12 @@
 package com.example.kommunkartan.data
 
 import android.content.res.AssetManager
-import com.example.kommunkartan.domain.model.CriterionAssessment
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-class MunicipalityAnalysisRepository(
-    val assessments: Map<String, CriterionAssessment>,
-    private val boundaries: Map<String, Set<String>>
-) {
+/** Municipality borders from the bundled skane.geojson, used to find neighbours. */
+class MunicipalityBoundaries(private val boundaries: Map<String, Set<String>>) {
     /** Same shared-boundary-vertex rule used by the supplied mockup, on existing GeoJSON. */
     fun neighborCodes(code: String): Set<String> {
         val current = boundaries[code] ?: return emptySet()
@@ -17,18 +14,7 @@ class MunicipalityAnalysisRepository(
     }
 
     companion object {
-        fun load(assets: AssetManager): MunicipalityAnalysisRepository {
-            val criteriaRoot = JSONObject(assets.open("municipality_criteria.json").bufferedReader().use { it.readText() })
-            require(criteriaRoot.getInt("version") == 1)
-            val records = criteriaRoot.getJSONArray("records")
-            val assessments = (0 until records.length()).associate { index ->
-                val record = records.getJSONObject(index)
-                val values = record.getJSONObject("points")
-                record.getString("municipalityCode") to CriterionAssessment(
-                    values.keys().asSequence().associateWith { values.getInt(it) },
-                    record.optBoolean("demo", false)
-                )
-            }
+        fun load(assets: AssetManager): MunicipalityBoundaries {
             val geometry = JSONObject(assets.open("skane.geojson").bufferedReader().use { it.readText() }).getJSONArray("features")
             val boundaries = (0 until geometry.length()).associate { index ->
                 val feature = geometry.getJSONObject(index)
@@ -36,7 +22,7 @@ class MunicipalityAnalysisRepository(
                 collectVertices(feature.getJSONObject("geometry").getJSONArray("coordinates"), vertices)
                 feature.getJSONObject("properties").getString("kommunkod") to vertices.toSet()
             }
-            return MunicipalityAnalysisRepository(assessments, boundaries)
+            return MunicipalityBoundaries(boundaries)
         }
 
         private fun collectVertices(array: JSONArray, vertices: MutableSet<String>) {

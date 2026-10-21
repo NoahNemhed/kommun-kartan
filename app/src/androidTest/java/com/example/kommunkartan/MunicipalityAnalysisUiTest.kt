@@ -9,8 +9,8 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
-import com.example.kommunkartan.data.AssetMunicipalityScoreRepository
-import com.example.kommunkartan.data.MunicipalityAnalysisRepository
+import com.example.kommunkartan.data.MunicipalityBoundaries
+import com.example.kommunkartan.domain.model.CriterionAssessment
 import com.example.kommunkartan.domain.model.MunicipalityAnalysis
 import com.example.kommunkartan.ui.map.AppBottomNavigation
 import com.example.kommunkartan.ui.sources.MunicipalityDetailScreen
@@ -25,10 +25,11 @@ class MunicipalityAnalysisUiTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     private fun analysis(): MunicipalityAnalysis {
-        val municipalities = AssetMunicipalityScoreRepository(context.assets).getMunicipalityScores()
-        val repository = MunicipalityAnalysisRepository.load(context.assets)
+        val municipalities = TestData.municipalities
+        val boundaries = MunicipalityBoundaries.load(context.assets)
+        val malmo = CriterionAssessment(mapOf("01" to 13, "02" to 16, "03" to 19, "04" to 20, "05" to 20), isDemo = true)
         return MunicipalityAnalysis(municipalities.first { it.municipalityCode.value=="1280" },municipalities,
-            repository.assessments["1280"], repository.neighborCodes("1280"))
+            malmo, boundaries.neighborCodes("1280"))
     }
 
     private fun show(analysis: MunicipalityAnalysis, fontScale: Float = 1f, onChange: (String) -> Unit = {}) {
@@ -64,17 +65,6 @@ class MunicipalityAnalysisUiTest {
         compose.onNodeWithText("–/15").assertExists()
         compose.onNodeWithText("Starkast inom",substring=true).assertDoesNotExist()
         compose.onNodeWithText("Exempeldata").assertDoesNotExist()
-    }
-
-    @Test fun demoAssetMatchesEveryTotalWithoutLeakingIntoTheMainData() {
-        val scores = AssetMunicipalityScoreRepository(context.assets).getMunicipalityScores()
-        val repository = MunicipalityAnalysisRepository.load(context.assets)
-        assertEquals(33,repository.assessments.size)
-        scores.forEach { score ->
-            val assessment = repository.assessments.getValue(score.municipalityCode.value)
-            assertTrue(assessment.isDemo)
-            assertEquals(score.readinessIndex.totalScore,assessment.points.values.sum())
-        }
     }
 
     @Test fun municipalityPickerReportsTheStableMunicipalityCode() {

@@ -236,7 +236,6 @@ total) by Gemini, from the AI matches the crawler stored.
 npm run classify                                  # all 33 municipalities
 npm run classify -- --municipality malmo --municipality lund
 npm run classify -- --missing                     # only municipalities not yet classified
-npm run export:app                                # write the app's asset files
 ```
 
 1. **Sources.** Each municipality uses its newest crawl in which it finished
@@ -266,9 +265,11 @@ npm run export:app                                # write the app's asset files
    criteria they support). A municipality without sources gets `no_sources` and
    0 points without a Gemini call. A failed call keeps the previous result.
 
-`npm run export:app` writes `municipality_scores.json`,
-`municipality_criteria.json` and `municipality_sources.json` (version 1) to
-`../app/src/main/assets/` (or `--out <dir>`), in the schemas the app reads.
+The Android app reads the results from `GET /api/app/municipalities`, which
+reformats the stored classifications into the app's format: one entry per
+municipality with its total, points per criterion (`"01"`–`"05"`) and the
+cited sources (title, type, date, URL, the criteria they support, the
+rationale and a quote).
 
 Set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`, default
 `gemini-3.8-flash`) in `backend/.env` or on Render.
@@ -410,7 +411,7 @@ Classification:
 | `GET` | `/api/classifications/run` | Progress of the current or last run |
 | `GET` | `/api/classifications` | Latest classification of every municipality |
 | `GET` | `/api/classifications/:municipalityId` | One municipality's points, evidence and sources |
-| `GET` | `/api/classifications/export` | The app's three asset files as one JSON object |
+| `GET` | `/api/app/municipalities` | The classifications in the Android app's format (`version`, `municipalities[]` with scores, points and sources) |
 
 ## JSON, originals and OCR
 

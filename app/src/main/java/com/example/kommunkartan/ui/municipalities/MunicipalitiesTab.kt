@@ -14,15 +14,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.example.kommunkartan.data.MunicipalSourceRepository
-import com.example.kommunkartan.data.MunicipalityAnalysisRepository
 import com.example.kommunkartan.domain.model.CriterionAssessment
 import com.example.kommunkartan.domain.model.MunicipalityProfile
 import com.example.kommunkartan.domain.model.MunicipalityScore
@@ -33,14 +30,14 @@ import com.example.kommunkartan.ui.theme.Spacing
  * The Kommuner tab: ranked list → municipality details → the municipality's sources.
  * Navigation stays inside the tab and keeps only the stable municipality code.
  *
- * Null [assessments] or [sourceRepository] means that data could not be read.
+ * Null [assessments] or [sourceRepository] means that data has not been loaded.
  */
 @Composable
 fun MunicipalitiesTab(
     municipalities: List<MunicipalityScore>,
     innerPadding: PaddingValues = PaddingValues(),
-    assessments: Map<String, CriterionAssessment>? = rememberAssessments(),
-    sourceRepository: MunicipalSourceRepository? = rememberSourceRepository()
+    assessments: Map<String, CriterionAssessment>? = null,
+    sourceRepository: MunicipalSourceRepository? = null
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var selectedCode by rememberSaveable { mutableStateOf<String?>(null) }
@@ -97,16 +94,4 @@ private fun MunicipalityNotFound(innerPadding: PaddingValues, onBack: () -> Unit
         )
         TextButton(onClick = onBack) { Text("Till alla kommuner") }
     }
-}
-
-@Composable
-private fun rememberAssessments(): Map<String, CriterionAssessment>? {
-    val context = LocalContext.current
-    return remember(context) { runCatching { MunicipalityAnalysisRepository.load(context.assets).assessments }.getOrNull() }
-}
-
-@Composable
-private fun rememberSourceRepository(): MunicipalSourceRepository? {
-    val context = LocalContext.current
-    return remember(context) { runCatching { MunicipalSourceRepository.load(context.assets) }.getOrNull() }
 }

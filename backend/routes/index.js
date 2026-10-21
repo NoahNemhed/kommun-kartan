@@ -24,8 +24,8 @@ export function createRoutes(crawlService, classificationService) {
     router.post('/api/classifications', classification.start);
     router.get('/api/classifications', classification.list);
     router.get('/api/classifications/run', classification.status);
-    router.get('/api/classifications/export', classification.export);
     router.get('/api/classifications/:municipalityId', classification.get);
+    router.get('/api/app/municipalities', classification.app);
   }
 
   return router;

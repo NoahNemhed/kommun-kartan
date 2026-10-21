@@ -13,7 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.activity.compose.BackHandler
 import com.example.kommunkartan.data.MunicipalSourceRepository
-import com.example.kommunkartan.data.MunicipalityAnalysisRepository
+import com.example.kommunkartan.data.MunicipalityBoundaries
 import com.example.kommunkartan.domain.model.MunicipalityAnalysis
 import com.example.kommunkartan.domain.model.SourceRoute
 import com.example.kommunkartan.ui.map.MapScreen
@@ -24,9 +24,9 @@ import com.example.kommunkartan.ui.map.AppBottomNavigation
 fun KommunkartanApp(
     incomingLink: String? = null,
     onLinkHandled: () -> Unit = {},
-    sourceRepository: MunicipalSourceRepository? = null
+    sourceRepository: MunicipalSourceRepository? = null,
+    map: MapViewModel = viewModel()
 ) {
-    val map: MapViewModel = viewModel()
     var routeUri by rememberSaveable { mutableStateOf<String?>(null) }
     var detailCode by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(incomingLink) {
@@ -36,8 +36,8 @@ fun KommunkartanApp(
         }
     }
     val context = LocalContext.current
-    val repository = remember(context, sourceRepository) { runCatching { sourceRepository ?: MunicipalSourceRepository.load(context.assets) } }
-    val analysisRepository = remember(context) { runCatching { MunicipalityAnalysisRepository.load(context.assets) }.getOrNull() }
+    val repository = sourceRepository ?: map.uiState.sourceRepository
+    val boundaries = remember(context) { runCatching { MunicipalityBoundaries.load(context.assets) }.getOrNull() }
     val selectTab: (Int) -> Unit = { tab ->
         map.selectTab(tab)
         routeUri = null
@@ -61,13 +61,13 @@ fun KommunkartanApp(
         Scaffold(bottomBar = { AppBottomNavigation(map.uiState.selectedTab, selectTab) }) { padding ->
             MunicipalityDetailScreen(
                 municipality = detailMunicipality,
-                sourceCount = repository.getOrNull()?.forMunicipality(detailMunicipality.municipalityCode)?.size,
+                sourceCount = repository?.forMunicipality(detailMunicipality.municipalityCode)?.size,
                 onShowSources = { routeUri = SourceRoute(detailMunicipality.municipalityCode).toUri() },
                 onBack = { detailCode = null },
                 innerPadding = padding,
                 analysis = MunicipalityAnalysis(detailMunicipality, map.uiState.municipalityScores,
-                    analysisRepository?.assessments?.get(detailMunicipality.municipalityCode.value),
-                    analysisRepository?.neighborCodes(detailMunicipality.municipalityCode.value) ?: emptySet()),
+                    map.uiState.assessments?.get(detailMunicipality.municipalityCode.value),
+                    boundaries?.neighborCodes(detailMunicipality.municipalityCode.value) ?: emptySet()),
                 onMunicipalityChange = { code ->
                     map.selectMunicipality(code)
                     detailCode = code
@@ -76,9 +76,9 @@ fun KommunkartanApp(
         }
     } else {
         Scaffold(bottomBar = { AppBottomNavigation(map.uiState.selectedTab, selectTab) }) { padding ->
-            if (route != null && municipality != null && repository.isSuccess) {
+            if (route != null && municipality != null && repository != null) {
                 SourceFlowScreen(
-                    municipality, repository.getOrThrow(), route.sourceId, padding,
+                    municipality, repository, route.sourceId, padding,
                     onExit = { routeUri = null },
                     exitLabel = "Till kommunanalys – ${municipality.municipalityName}"
                 )
@@ -86,7 +86,11 @@ fun KommunkartanApp(
                 BackHandler { routeUri = null }
                 Column(Modifier.fillMaxSize().padding(padding)) {
                     TextButton(onClick = { routeUri = null }) { Text("Till kartan") }
-                    Text(if (repository.isFailure) "Källorna kunde inte läsas in." else "Kommunen eller källänken kunde inte hittas.")
+                    Text(when {
+                        map.uiState.isLoading -> "Hämtar kommundata…"
+                        map.uiState.loadError != null -> map.uiState.loadError!!
+                        else -> "Kommunen eller källänken kunde inte hittas."
+                    })
                 }
             }
         }

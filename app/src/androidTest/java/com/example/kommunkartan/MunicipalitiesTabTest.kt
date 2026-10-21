@@ -2,8 +2,6 @@ package com.example.kommunkartan
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.test.platform.app.InstrumentationRegistry
-import com.example.kommunkartan.data.AssetMunicipalityScoreRepository
 import com.example.kommunkartan.data.MunicipalSourceRepository
 import com.example.kommunkartan.domain.model.CriterionAssessment
 import com.example.kommunkartan.domain.model.MunicipalSource
@@ -16,9 +14,7 @@ import org.junit.Test
 
 class MunicipalitiesTabTest {
     @get:Rule val compose = createComposeRule()
-    private val municipalities by lazy {
-        AssetMunicipalityScoreRepository(InstrumentationRegistry.getInstrumentation().targetContext.assets).getMunicipalityScores()
-    }
+    private val municipalities = TestData.municipalities
     private val sources = MunicipalSourceRepository(listOf(
         MunicipalSource("fixture-malmo", MunicipalityCode("1280"), title = "Testkälla Malmö")
     ))
@@ -34,7 +30,7 @@ class MunicipalitiesTabTest {
     }
 
     @Test fun kommunerTabListsMunicipalitiesAndOpensDetailsSourcesAndBack() {
-        compose.setContent { KommunkartanTheme(darkTheme = false) { KommunkartanApp() } }
+        compose.setContent { KommunkartanTheme(darkTheme = false) { KommunkartanApp(map = TestData.viewModel(sources = sources)) } }
         compose.onNode(hasText("Kommuner") and hasClickAction()).performClick()
         compose.onNodeWithText("Alla kommuner").assertExists()
         compose.onNodeWithText("33 kommuner", substring = true).assertExists()

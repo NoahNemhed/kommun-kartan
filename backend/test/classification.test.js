@@ -87,7 +87,7 @@ test('no score exists without a verified source quote', () => {
   assert.equal(result.summary, 'Malmö har riktlinjer. Kontakta [e-post].');
 });
 
-test('the service classifies each municipality, links its sources, saves it and exports app assets', async (t) => {
+test('the service classifies each municipality, links its sources, saves it and serves it in the app format', async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'kommun-classification-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const finished = (status) => [{ id: 'malmo', status }, { id: 'lund', status: 'completed' }];
@@ -128,14 +128,15 @@ test('the service classifies each municipality, links its sources, saves it and 
   assert.equal((await service.get('lund')).totalScore, 0);
   await assert.rejects(service.classify({ municipalityIds: ['stockholm'] }), { status: 400 });
 
-  const exported = await service.exportForApp();
-  assert.deepEqual(exported.scores, { version: 1, scores: [
-    { municipalityCode: '1281', municipalityName: 'Lund', totalScore: 0 }, { municipalityCode: '1280', municipalityName: 'Malmö', totalScore: 30 }] });
-  assert.deepEqual(exported.criteria.records.find(({ municipalityCode }) => municipalityCode === '1280').points, { '01': 15, '02': 0, '03': 15, '04': 0, '05': 0 });
-  assert.deepEqual(exported.sources.sources[0], { id: 'a', municipalityCode: '1280', title: 'a', type: 'Webbsida', publicationDate: '2025-03-12',
+  const { version, municipalities: forApp } = await service.forApp();
+  assert.equal(version, 1);
+  assert.deepEqual(forApp.map(({ municipalityCode, municipalityName, totalScore }) => [municipalityCode, municipalityName, totalScore]), [['1281', 'Lund', 0], ['1280', 'Malmö', 30]]);
+  const malmoForApp = forApp[1];
+  assert.deepEqual(malmoForApp.points, { '01': 15, '02': 0, '03': 15, '04': 0, '05': 0 });
+  assert.deepEqual(malmoForApp.sources[0], { id: '1280-a', title: 'a', type: 'Webbsida', publicationDate: '2025-03-12',
     url: 'https://malmo.se/ai', criterionIds: ['01'], evidence: 'Kommunal AI-policy: Riktlinjer antagna av kommunstyrelsen.',
     snippet: 'Kommunstyrelsen antog den 12 mars 2025 riktlinjer' });
-  assert.equal(exported.sources.sources[1].type, 'PDF-dokument');
+  assert.equal(malmoForApp.sources[1].type, 'PDF-dokument');
 });
 
 test('the classification API starts a run, reports progress and serves results', async (t) => {
@@ -155,7 +156,7 @@ test('the classification API starts a run, reports progress and serves results',
   assert.equal((await (await fetch(`${base}/api/classifications/lund`)).json()).status, 'no_sources');
   assert.equal((await (await fetch(`${base}/api/classifications`)).json()).length, 1);
   assert.equal((await fetch(`${base}/api/classifications/malmo`)).status, 404);
-  assert.equal((await (await fetch(`${base}/api/classifications/export`)).json()).scores.version, 1);
+  assert.equal((await (await fetch(`${base}/api/app/municipalities`)).json()).municipalities[0].municipalityCode, '1281');
   const invalid = await fetch(`${base}/api/classifications`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keywords: [] }) });
   assert.equal(invalid.status, 400);
 });

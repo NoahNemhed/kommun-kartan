@@ -92,5 +92,5 @@ test('classifications are stored per municipality in Firestore', { skip: !emulat
   const stored = (await firestore.collection('classifications').doc('malmo').get()).data();
   assert.equal(stored.totalScore, 15);
   assert.deepEqual(stored.sources.map(({ id, url }) => [id, url]), [['r1', 'https://malmo.se/ai']]);
-  assert.equal((await service.exportForApp()).scores.scores[0].totalScore, 15);
+  assert.equal((await service.forApp()).municipalities[0].totalScore, 15);
 });

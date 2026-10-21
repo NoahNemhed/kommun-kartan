@@ -12,7 +12,6 @@
     "test:firestore": "npx -y firebase-tools@14 emulators:exec --only firestore --project demo-kommunkartan \"node --test test/firestore.test.js\"",
     "crawl": "node scripts/crawl.js",
     "classify": "node scripts/classify.js",
-    "export:app": "node scripts/export-app-data.js",
     "migrate:crawls": "node scripts/migrate-crawl-data.js",
     "verify:coverage": "node scripts/verify-coverage.js",
     "audit:collection": "node scripts/audit-skane.js",

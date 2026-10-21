@@ -13,7 +13,7 @@ import { createClassificationModel } from '../models/classificationModel.js';
 import { connectFirestore } from '../models/firestore/client.js';
 import { createFirestoreClassificationModel } from '../models/firestore/classificationModel.js';
 import { validateClassificationInput } from '../validators/classificationValidator.js';
-import { appExport } from '../views/classificationView.js';
+import { appMunicipalities } from '../views/classificationView.js';
 
 // Scores each municipality on the five criteria with Gemini, from the crawled
 // AI matches, and stores the latest result per municipality with its sources.
@@ -159,8 +159,8 @@ export function createClassificationService({
     get(municipalityId) {
       return model.findById(municipalityId);
     },
-    async exportForApp() {
-      return appExport(await model.list());
+    async forApp() {
+      return appMunicipalities(await model.list());
     },
   };
 }

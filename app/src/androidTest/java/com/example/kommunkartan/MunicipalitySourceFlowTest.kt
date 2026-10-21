@@ -26,7 +26,7 @@ class MunicipalitySourceFlowTest {
     ))
 
     private fun start() {
-        compose.setContent { KommunkartanTheme { KommunkartanApp(sourceRepository = repository) } }
+        compose.setContent { KommunkartanTheme { KommunkartanApp(map = TestData.viewModel(sources = repository)) } }
     }
 
     private fun openMunicipality(name: String) {
