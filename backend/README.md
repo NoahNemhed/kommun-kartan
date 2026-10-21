@@ -77,6 +77,7 @@ match inside `mail` or `Thailand`.
 | GET | `/api/crawls/:id/results` | `{ id, status, results: [...] }` |
 | GET | `/api/crawls/:id/documents` | Archived document metadata |
 | GET | `/api/crawls/:id/documents/:documentId/download` | Download an archived original |
+| GET | `/api/crawls/:id/coverage` | All-33 coverage, collected source pages and missing/blocked municipalities |
 
 Statuses are `running`, `completed`, `completed_with_errors`, `failed`, and
 `interrupted`. `completed` means the configured queue, depth, or page budget
@@ -111,7 +112,9 @@ use a separate bounded queue after each site's HTML crawl. Originals live in
 referring page, raw publication date when available, collection timestamp,
 MIME type, byte count and SHA-256. Stored files are limited to 20 MiB each.
 HTML snapshots count separately from `maxDocumentsPerMunicipality`.
-Missing publication dates remain null. Binary document contents are not yet
+Missing publication dates remain null. A referring page's date is stored as
+`sourcePagePublishedAt`, separately from the document's own `publishedAt`.
+Binary document contents are not yet
 text-extracted; their AI relevance is inferred from the linking page or label.
 
 ## Municipalities and crawl scope
@@ -120,17 +123,9 @@ The configuration includes **all 33 Skåne municipalities**, with the same
 four-digit codes used by the Android app. Official websites come from
 [Skånes Kommuner's membership directory](https://skaneskommuner.se/skanes-kommuner/vara-medlemmar/)
 (reviewed 2026-10-21). Edit
-[`crawler/municipalities.js`](crawler/municipalities.js) to add more:
-
-```js
-{
-  id: 'your-municipality',
-  municipalityCode: '0000', // Official four-digit municipality code
-  name: 'Municipality name',
-  allowedHosts: ['municipality.se', 'www.municipality.se'],
-  startUrls: ['https://municipality.se/ai/', 'https://municipality.se/'],
-}
-```
+[`crawler/municipalities.js`](crawler/municipalities.js) to update website URLs,
+allowed hosts or AI landing pages. Startup validates the registry against an
+independent list of all 33 Skåne codes, preventing silent omissions/duplicates.
 
 Use real municipal websites and AI/digitalisation landing pages where available.
 Restart the server after changing the configuration. Malmö also starts at its
@@ -165,6 +160,29 @@ Errors include a category, URL, timestamp, HTTP status when available and attemp
 count. Other municipalities continue when one site fails. Per-municipality
 status distinguishes `blocked`, `failed`, `empty`, `completed`, and
 `completed_with_errors`; a robots exclusion never counts as a collected page.
+
+## Verify coverage of all 33 municipalities
+
+```sh
+# Small LIVE crawl: up to 3 HTML pages and 2 linked documents per municipality.
+# Writes reports/latest-coverage.json and saves originals under data/crawls/.
+npm run audit:collection
+
+# Recheck a saved run without accessing municipality websites.
+npm run verify:coverage -- <job-id>
+```
+
+`verify:coverage` uses the latest saved job when no ID is supplied. It exits `1`
+unless every configured municipality has at least one recorded successful HTML
+page. A run limited to a subset therefore cannot claim all-33 coverage.
+Coverage includes source URLs and crawl timestamps; AI matches and archived
+documents are separate counts. Zero matches do not prove a municipality has no
+AI projects. Blocked, failed, interrupted, and unrequested sites remain visible.
+Older jobs without per-page observations are reported as unverified.
+
+The seven ticket branches are stacked in order AP-70 through AP-76. Each adds
+its own ticket's changes on top of the preceding feature branch; review and
+merge in that order. No main-branch push or pull is part of this workflow.
 
 This version extracts **server-rendered HTML** and downloads linked documents.
 It does not execute page JavaScript, text-extract PDF/Office documents, crawl login areas, discover unlinked

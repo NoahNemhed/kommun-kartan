@@ -7,7 +7,7 @@ import { httpFailure, retryAfterMillis } from './failures.js';
 
 export const botName = 'KommunKartanBot';
 export class CrawlPolicyError extends NonRetryableError {
-  constructor(code, message) { super(message); this.code = code; }
+  constructor(code, message, details = {}) { super(message); this.code = code; Object.assign(this, details); }
 }
 
 // One policy instance is shared by HTML, documents, redirects and retries.
@@ -69,7 +69,9 @@ export class MunicipalHttpClient {
       }
       if (response.status !== 200 || /text\/html/i.test(response.headers.get('content-type') || '')) {
         await response.body?.cancel();
-        throw new CrawlPolicyError('robots_unavailable', `Cannot verify robots.txt (${response.status}) at ${origin}.`);
+        throw new CrawlPolicyError('robots_unavailable', `Cannot verify robots.txt (${response.status}) at ${origin}.`, {
+          statusCode: response.status, retryAfter: response.headers.get('retry-after'),
+        });
       }
       const body = await this.readBody(response, 512 * 1024);
       const rules = robotsParser(`${origin}/robots.txt`, body.toString('utf8'));
@@ -89,7 +91,9 @@ export class MunicipalHttpClient {
     let rules;
     try { rules = await this.robots.get(url.origin); }
     catch (error) {
-      throw new CrawlPolicyError('robots_unavailable', `Cannot verify robots.txt: ${error.message}`);
+      throw new CrawlPolicyError('robots_unavailable', `Cannot verify robots.txt: ${error.message}`, {
+        statusCode: error.statusCode, retryAfter: error.retryAfter,
+      });
     }
     if (rules.isAllowed(url.href, botName) === false) throw new CrawlPolicyError('robots_disallowed', `robots.txt disallows ${url.href}`);
     return url;

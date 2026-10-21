@@ -36,12 +36,12 @@ test('robots fetch failure stops page access; missing robots permits crawling', 
   const pages = [];
   let robotsStatus = 503;
   const { baseUrl, municipality } = await fixture(t, (req, res) => {
-    if (req.url === '/robots.txt') { res.writeHead(robotsStatus); return res.end('unavailable'); }
+    if (req.url === '/robots.txt') { res.writeHead(robotsStatus, { 'retry-after': '3600' }); return res.end('unavailable'); }
     pages.push(req.url);
     res.end('ok');
   });
   const failed = new MunicipalHttpClient(municipality, { delayMs: 0 });
-  await assert.rejects(failed.sendRequest({ url: baseUrl }), { code: 'robots_unavailable' });
+  await assert.rejects(failed.sendRequest({ url: baseUrl }), { code: 'robots_unavailable', statusCode: 503, retryAfter: '3600' });
   assert.deepEqual(pages, []);
   robotsStatus = 404;
   const missing = new MunicipalHttpClient(municipality, { delayMs: 0 });

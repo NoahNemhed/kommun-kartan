@@ -40,6 +40,7 @@ export async function storeDocument(directory, municipality, source) {
     sourcePageUrl: source.sourcePageUrl ?? null,
     title: source.title || null,
     publishedAt: source.publishedAt ?? null,
+    sourcePagePublishedAt: source.sourcePagePublishedAt ?? null,
     collectedAt: new Date().toISOString(),
     contentType: source.contentType,
     sizeBytes: bytes.length,

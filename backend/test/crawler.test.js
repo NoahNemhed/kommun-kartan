@@ -106,6 +106,10 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   assert.equal(completed.municipalities[0].pagesCrawled, 3);
   assert.equal(completed.municipalities[0].resultCount, 1);
   assert.ok(completed.robotsSkipped >= 1);
+  const coverage = await (await fetch(`${apiUrl}${started.statusUrl}/coverage`)).json();
+  assert.equal(coverage.collectedCount, 1);
+  assert.equal(coverage.allMunicipalitiesCollected, true);
+  assert.equal(coverage.municipalities[0].sourcePages.length, 3);
   const { results } = await (await fetch(`${apiUrl}${started.resultsUrl}`)).json();
   assert.equal(results.length, 1);
   assert.equal(results[0].municipalityCode, '0000');
@@ -121,7 +125,8 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   const pdf = documents.find(({ contentType }) => contentType === 'application/pdf');
   assert.equal(pdf.sourceUrl, `${sourceUrl}/ai-policy.pdf`);
   assert.equal(pdf.sourcePageUrl, `${sourceUrl}/article`);
-  assert.equal(pdf.publishedAt, '2026-10-01');
+  assert.equal(pdf.publishedAt, null);
+  assert.equal(pdf.sourcePagePublishedAt, '2026-10-01');
   assert.ok(pdf.collectedAt);
   assert.match(pdf.sha256, /^[a-f0-9]{64}$/);
   assert.ok(documents.some(({ id }) => id === results[0].documentId));
