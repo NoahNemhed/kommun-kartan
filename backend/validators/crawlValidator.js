@@ -3,7 +3,7 @@ import { defaults } from '../config/crawler.js';
 import { defaultKeywords } from '../crawler/content.js';
 import { parseSince } from '../crawler/discovery.js';
 
-export function validateCrawlOptions(input, municipalities) {
+export function validateCrawlOptions(input, municipalities, { requireAllMunicipalities = false } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ApiError(400, 'Expected a JSON object.');
   const allowedFields = ['municipalityIds', 'keywords', ...Object.keys(defaults), 'limit'];
   if (Object.keys(input).some((key) => !allowedFields.includes(key))) throw new ApiError(400, `Allowed fields: ${allowedFields.join(', ')}.`);
@@ -11,6 +11,9 @@ export function validateCrawlOptions(input, municipalities) {
   if (!Array.isArray(municipalityIds) || !municipalityIds.length
     || municipalityIds.some((id) => !municipalities.some((municipality) => municipality.id === id))) {
     throw new ApiError(400, 'municipalityIds must be a non-empty array of configured municipality IDs.');
+  }
+  if (requireAllMunicipalities && municipalities.some(({ id }) => !municipalityIds.includes(id))) {
+    throw new ApiError(400, `Every crawl must include all ${municipalities.length} configured municipalities. Omit municipalityIds to use all required sources.`);
   }
   const keywords = input.keywords ?? defaultKeywords;
   if (!Array.isArray(keywords) || !keywords.length || keywords.length > 50

@@ -10,14 +10,26 @@ import { validateCrawlOptions } from '../validators/crawlValidator.js';
 import { createCrawlModel } from '../models/crawlModel.js';
 import { createDocumentModel } from '../models/documentModel.js';
 import { crawlSummary } from '../views/crawlView.js';
+import { externalSources as configuredExternalSources, recordSourceId, sourceKey, sourceMetadata } from '../config/crawlSources.js';
+
+function sourceProgress(source) {
+  return {
+    id: source.id, name: source.name,
+    ...(source.type === 'external' ? { type: 'external' } : { municipalityCode: source.municipalityCode }),
+    status: 'pending', startedAt: null, finishedAt: null,
+    pagesCrawled: 0, failedPages: 0, robotsSkipped: 0, resultCount: 0, documentCount: 0, pdfsRead: 0,
+  };
+}
 
 export async function createCrawlService({
   dataDirectory = fileURLToPath(new URL('../data/crawls/', import.meta.url)),
   municipalities = configuredMunicipalities,
+  externalSources = municipalities === configuredMunicipalities ? configuredExternalSources : [],
+  requireAllMunicipalities = municipalities === configuredMunicipalities,
   crawl = crawlMunicipality,
 } = {}) {
   if (municipalities === configuredMunicipalities) validateSkaneRegistry();
-  const crawlModel = await createCrawlModel({ dataDirectory, municipalities });
+  const crawlModel = await createCrawlModel({ dataDirectory, municipalities, externalSources });
   const documentModel = createDocumentModel({ dataDirectory });
   const save = (job) => crawlModel.save(job);
   let activeJob = null;
@@ -32,8 +44,10 @@ export async function createCrawlService({
     const job = await readJob(id);
     if (job.status === 'running') {
       job.status = 'interrupted';
+      job.currentSource = null;
+      job.currentMunicipality = null;
       job.finishedAt = new Date().toISOString();
-      for (const progress of job.municipalities ?? []) {
+      for (const progress of [...(job.municipalities ?? []), ...(job.externalSources ?? [])]) {
         if (progress.status === 'running' || progress.status === 'pending') progress.status = 'interrupted';
       }
       await save(job);
@@ -43,20 +57,23 @@ export async function createCrawlService({
   async function run(job) {
     let finalStatus = 'failed';
     try {
-      for (const municipality of municipalities.filter(({ id }) => job.options.municipalityIds.includes(id))) {
-        const progress = job.municipalities.find(({ id }) => id === municipality.id);
+      for (const source of [...municipalities.filter(({ id }) => job.options.municipalityIds.includes(id)), ...externalSources]) {
+        const external = source.type === 'external';
+        const progress = (external ? job.externalSources : job.municipalities).find(({ id }) => id === source.id);
+        const identity = sourceMetadata(source);
         progress.status = 'running';
         progress.startedAt = new Date().toISOString();
-        job.currentMunicipality = municipality.id;
+        job.currentSource = source.id;
+        job.currentMunicipality = external ? null : source.id;
         await save(job);
         const recordError = async (error) => {
           job.failedPages += 1;
           progress.failedPages += 1;
-          job.errors.push({ municipalityId: municipality.id, code: 'crawl_error', recordedAt: new Date().toISOString(), ...error });
+          job.errors.push({ ...identity, code: 'crawl_error', recordedAt: new Date().toISOString(), ...error });
           await save(job);
         };
-        const recordDocument = async (source) => {
-          const document = await documentModel.store(job.id, municipality, source);
+        const recordDocument = async (archive) => {
+          const document = await documentModel.store(job.id, source, archive);
           if (!job.documents.some(({ id }) => id === document.id)) {
             job.documents.push(document);
             progress.documentCount += 1;
@@ -66,29 +83,28 @@ export async function createCrawlService({
         };
         try {
           await crawl({
-            municipality,
+            municipality: source,
             options: job.options,
             onDocument: recordDocument,
             async onPdf(pdf) {
-              const id = createHash('sha256').update(`${municipality.municipalityCode}:${pdf.url}`).digest('hex');
-              const record = { ...pdf, id, municipalityId: municipality.id, municipalityCode: municipality.municipalityCode,
-                municipalityName: municipality.name, reviewStatus: 'unreviewed', type: 'pdf' };
+              const id = createHash('sha256').update(`${sourceKey(source)}:${pdf.url}`).digest('hex');
+              const record = { ...pdf, id, ...identity, reviewStatus: 'unreviewed', type: 'pdf' };
               job.pdfs.push(record);
               progress.pdfsRead += 1;
               if (pdf.matchedKeywords.length) { job.results.push(record); progress.resultCount += 1; }
               await save(job);
             },
             async onBlockedPdf(pdf) {
-              job.blockedPdfs.push({ ...pdf, municipalityId: municipality.id, municipalityCode: municipality.municipalityCode });
+              job.blockedPdfs.push({ ...pdf, ...identity });
               await save(job);
             },
             async onDuplicatePdf(pdf) {
-              job.duplicatePdfs.push({ ...pdf, municipalityId: municipality.id });
+              job.duplicatePdfs.push({ ...pdf, ...identity });
               await save(job);
             },
             async onSite(site) {
-              const index = job.sites.findIndex((entry) => entry.host === site.host && entry.municipalityId === municipality.id);
-              const record = { ...site, municipalityId: municipality.id, municipalityCode: municipality.municipalityCode };
+              const index = job.sites.findIndex((entry) => entry.host === site.host && recordSourceId(entry) === source.id);
+              const record = { ...site, ...identity };
               if (index < 0) job.sites.push(record); else job.sites[index] = record;
               await save(job);
             },
@@ -96,15 +112,13 @@ export async function createCrawlService({
               if (archive) article.documentId = await recordDocument(archive);
               job.pagesCrawled += 1;
               progress.pagesCrawled += 1;
-              if (observation) job.pages.push({ ...observation, municipalityId: municipality.id, municipalityCode: municipality.municipalityCode });
+              if (observation) job.pages.push({ ...observation, ...identity });
               if (article) {
-                const id = createHash('sha256').update(`${municipality.municipalityCode}:${article.url}`).digest('hex');
+                const id = createHash('sha256').update(`${sourceKey(source)}:${article.url}`).digest('hex');
                 if (!job.results.some((result) => result.id === id)) {
                   job.results.push({
                     id,
-                    municipalityId: municipality.id,
-                    municipalityCode: municipality.municipalityCode,
-                    municipalityName: municipality.name,
+                    ...identity,
                     reviewStatus: 'unreviewed',
                     ...article,
                   });
@@ -121,9 +135,9 @@ export async function createCrawlService({
             },
           });
         } catch (error) {
-          await recordError({ url: municipality.startUrls[0], message: error.message });
+          await recordError({ url: source.startUrls[0], message: error.message });
         }
-        const siteErrors = job.errors.filter(({ municipalityId }) => municipalityId === municipality.id);
+        const siteErrors = job.errors.filter((entry) => recordSourceId(entry) === source.id);
         progress.status = progress.pagesCrawled > 0 ? (progress.failedPages ? 'completed_with_errors' : 'completed')
           : siteErrors.some(({ code }) => ['blocked', 'challenge', 'robots_unavailable', 'rate_limited'].includes(code)) || progress.robotsSkipped > 0 ? 'blocked'
             : progress.failedPages ? 'failed' : 'empty';
@@ -136,6 +150,7 @@ export async function createCrawlService({
       job.errors.push({ message: error.message });
     } finally {
       job.currentMunicipality = null;
+      job.currentSource = null;
       job.finishedAt = new Date().toISOString();
       try {
         // Publish terminal status only after storage and the active-job lock
@@ -150,10 +165,13 @@ export async function createCrawlService({
 
   return {
     getConfig() {
-      return { municipalities, defaultKeywords, defaults };
+      return { municipalities, externalSources, defaultKeywords, defaults,
+        sourcePolicy: { requireAllMunicipalities,
+          requiredMunicipalityIds: requireAllMunicipalities ? municipalities.map(({ id }) => id) : [],
+          requiredExternalSourceIds: externalSources.map(({ id }) => id) } };
     },
     async start(input) {
-      const options = validateCrawlOptions(input, municipalities);
+      const options = validateCrawlOptions(input, municipalities, { requireAllMunicipalities });
       if (activeJob) throw new ApiError(409, `Crawl ${activeJob.id} is already running.`);
       const job = {
         id: randomUUID(),
@@ -161,6 +179,7 @@ export async function createCrawlService({
         startedAt: new Date().toISOString(),
         finishedAt: null,
         currentMunicipality: null,
+        currentSource: null,
         options,
         pagesCrawled: 0,
         failedPages: 0,
@@ -173,20 +192,8 @@ export async function createCrawlService({
         blockedPdfs: [],
         duplicatePdfs: [],
         sites: [],
-        municipalities: options.municipalityIds.map((id) => ({
-          id,
-          municipalityCode: municipalities.find((municipality) => municipality.id === id).municipalityCode,
-          name: municipalities.find((municipality) => municipality.id === id).name,
-          status: 'pending',
-          startedAt: null,
-          finishedAt: null,
-          pagesCrawled: 0,
-          failedPages: 0,
-          robotsSkipped: 0,
-          resultCount: 0,
-          documentCount: 0,
-          pdfsRead: 0,
-        })),
+        municipalities: options.municipalityIds.map((id) => sourceProgress(municipalities.find((source) => source.id === id))),
+        externalSources: externalSources.map(sourceProgress),
       };
       activeJob = job;
       try {

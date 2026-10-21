@@ -6,6 +6,7 @@ import { MunicipalHttpClient } from './http-client.js';
 import { failureDetails, isChallengePage } from './failures.js';
 import { aiLinkScore, decoded, discoverSitemap, isBeforeSince, pdfIdentity, siteKey } from './discovery.js';
 import { createPdfProcessor } from './pdf.js';
+import { prepareEmbeddedPage } from './embedded-content.js';
 
 export async function crawlMunicipality({ municipality, options, onPage, onDocument = async () => {},
   onPdf = async () => {}, onBlockedPdf = async () => {}, onDuplicatePdf = async () => {},
@@ -68,14 +69,17 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
     }
     const identity = pageKey(url);
     if (seenPages.has(identity) || (key === siteKey(base) && depth > maxDepth)) return;
-    if (site.largeSitemap && !fromSitemap && !isNew && !aiLinkScore(url, name, options.keywords)) return;
+    const priority = aiLinkScore(url, name, options.keywords) > 0;
+    if (site.largeSitemap && !fromSitemap && !isNew && !priority) return;
     if (seenPages.size >= 100_000) return;
     const queueCap = limit !== null ? Math.max(3, limit * 3) : site.largeSitemap ? site.sitemapUrls + fallbackPageCap : fallbackPageCap * 5;
-    if (site.queuedPages >= queueCap) return;
+    // A full queue of neutral sitemap URLs must not discard an AI link found
+    // on a page. The request budget still caps actual HTML attempts.
+    if (site.queuedPages >= queueCap && !priority) return;
     seenPages.add(identity);
     site.queuedPages += 1;
     await enqueue(site, { url, uniqueKey: identity, userData: { kind: 'page', depth: isNew ? 0 : depth,
-      priority: aiLinkScore(url, name, options.keywords) ? 1 : 0 } });
+      priority: priority ? 1 : 0 } });
   }
 
   function selectDocument(value, base, name = '', article = null, genericAllowed = false, sourceSitemapUrl = null) {
@@ -218,11 +222,19 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
           const identity = pageKey(url);
           if (visitedPages.has(identity)) return;
           visitedPages.add(identity);
+          const embedded = prepareEmbeddedPage($, municipality);
+          const readable = ($('body').length ? $('body') : $.root()).clone();
+          readable.find('script,style,noscript').remove();
+          if (municipality.id === 'dataportal' && municipality.type === 'external'
+            && !readable.text().trim()) {
+            await onError({ url, code: 'empty_source_content', message: 'Dataportal returned no readable HTML or embedded page content.' });
+          }
+          const extraction = embedded ? { extractionMethod: 'embedded_json' } : {};
           const article = extractArticle($, options.keywords);
           site.pagesCrawled += 1;
-          await onPage(article ? { ...article, type: 'html', url, crawledAt: new Date().toISOString() } : null,
+          await onPage(article ? { ...article, ...extraction, type: 'html', url, crawledAt: new Date().toISOString() } : null,
             article ? { body, contentType: contentType.type, sourceUrl: request.url, finalUrl: url, title: article.title, publishedAt: article.publishedAt } : null,
-            { url, title: $('title').text().trim(), statusCode: response.statusCode, crawledAt: new Date().toISOString(), contentType: contentType.type, sizeBytes: Buffer.byteLength(body) });
+            { url, ...extraction, title: $('title').text().trim(), statusCode: response.statusCode, crawledAt: new Date().toISOString(), contentType: contentType.type, sizeBytes: Buffer.byteLength(body) });
           const links = $('a[href]').toArray().map((element) => {
             const link = $(element);
             return { url: link.attr('href'), name: link.attr('download') || link.attr('aria-label') || link.attr('title') || link.text().trim() };

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { ApiError } from '../errors/ApiError.js';
 import { crawlDirectory, jobIdPattern, municipalityCrawlDirectory, municipalityDirectory } from './crawlStorage.js';
+import { recordSourceId } from '../config/crawlSources.js';
 
 const collections = ['results', 'documents', 'pages', 'pdfs', 'blockedPdfs', 'duplicatePdfs', 'sites', 'errors'];
 
@@ -17,20 +18,23 @@ function partitionJob(job) {
   const ids = [...new Set([
     ...(job.options?.municipalityIds ?? []),
     ...(job.municipalities ?? []).map(({ id }) => id),
-    ...keys.flatMap((key) => job[key].map(({ municipalityId }) => municipalityId).filter(Boolean)),
+    ...(job.externalSources ?? []).map(({ id }) => id),
+    ...keys.flatMap((key) => job[key].map(recordSourceId).filter(Boolean)),
   ])];
   const manifest = { ...job, municipalityData: { version: 1, ids, keys, recordIndexes: {} } };
   const partitions = ids.map((municipalityId) => {
-    const progress = job.municipalities?.find(({ id }) => id === municipalityId);
-    return { crawlId: job.id, municipalityId, municipalityCode: progress?.municipalityCode,
-      municipalityName: progress?.name, status: progress?.status, recordIndexes: {} };
+    const external = job.externalSources?.find(({ id }) => id === municipalityId);
+    const progress = external ?? job.municipalities?.find(({ id }) => id === municipalityId);
+    const identity = external ? { sourceId: municipalityId, sourceType: 'external', sourceName: external.name }
+      : { municipalityId, municipalityCode: progress?.municipalityCode, municipalityName: progress?.name };
+    return { crawlId: job.id, ...identity, status: progress?.status, recordIndexes: {} };
   });
   for (const key of keys) {
     manifest[key] = [];
     manifest.municipalityData.recordIndexes[key] = [];
     for (const partition of partitions) { partition[key] = []; partition.recordIndexes[key] = []; }
     job[key].forEach((record, index) => {
-      const partition = partitions.find(({ municipalityId }) => municipalityId === record.municipalityId);
+      const partition = partitions.find((entry) => recordSourceId(entry) === recordSourceId(record));
       if (partition) { partition[key].push(record); partition.recordIndexes[key].push(index); }
       else { manifest[key].push(record); manifest.municipalityData.recordIndexes[key].push(index); }
     });
@@ -39,8 +43,8 @@ function partitionJob(job) {
 }
 
 // Filesystem persistence only. The service owns live jobs and restart recovery.
-export async function createCrawlModel({ dataDirectory, municipalities = [] }) {
-  const directories = municipalities.map(({ id }) => municipalityDirectory(dataDirectory, id));
+export async function createCrawlModel({ dataDirectory, municipalities = [], externalSources = [] }) {
+  const directories = [...municipalities, ...externalSources].map(({ id }) => municipalityDirectory(dataDirectory, id));
   await mkdir(dataDirectory, { recursive: true });
   await Promise.all(directories.map((directory) => mkdir(directory, { recursive: true })));
   let writes = Promise.resolve();
@@ -53,7 +57,7 @@ export async function createCrawlModel({ dataDirectory, municipalities = [] }) {
       const { manifest, partitions } = partitionJob(snapshot);
       // Validate every target before writing any part of a snapshot.
       const files = partitions.map((partition) => ({ partition,
-        filename: path.join(municipalityCrawlDirectory(dataDirectory, partition.municipalityId, snapshot.id), 'crawl.json') }));
+        filename: path.join(municipalityCrawlDirectory(dataDirectory, recordSourceId(partition), snapshot.id), 'crawl.json') }));
       // Capture each snapshot before queuing it; concurrent callbacks must not
       // race on the same temporary file or publish an older snapshot last.
       writes = writes.catch(() => {}).then(async () => {

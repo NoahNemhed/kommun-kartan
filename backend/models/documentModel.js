@@ -5,11 +5,12 @@ import path from 'node:path';
 import { documentTypes, maxDocumentBytes } from '../config/documents.js';
 import { ApiError } from '../errors/ApiError.js';
 import { crawlDirectory, municipalityCrawlDirectory } from './crawlStorage.js';
+import { recordSourceId, sourceKey, sourceMetadata } from '../config/crawlSources.js';
 
 function documentPaths(dataDirectory, jobId, document) {
   if (!/^[a-f0-9]{64}\.[a-z0-9]+$/.test(document.filename)) throw new ApiError(404, 'Document not found.');
   return {
-    current: path.join(municipalityCrawlDirectory(dataDirectory, document.municipalityId, jobId), 'documents', document.filename),
+    current: path.join(municipalityCrawlDirectory(dataDirectory, recordSourceId(document), jobId), 'documents', document.filename),
     legacy: path.join(crawlDirectory(dataDirectory, jobId), 'documents', document.filename),
   };
 }
@@ -19,16 +20,14 @@ async function storeDocument(directory, municipality, source) {
   if (!bytes.length || bytes.length > maxDocumentBytes) throw new Error('Document is empty or exceeds 20 MiB.');
   const extension = documentTypes[source.contentType];
   if (!extension) throw new Error(`Unsupported document type: ${source.contentType}`);
-  const id = createHash('sha256').update(`${municipality.municipalityCode}:${source.sourceUrl}`).digest('hex');
+  const id = createHash('sha256').update(`${sourceKey(municipality)}:${source.sourceUrl}`).digest('hex');
   const filename = `${id}${extension}`;
   await mkdir(directory, { recursive: true });
   await writeFile(path.join(directory, `${filename}.tmp`), bytes);
   await rename(path.join(directory, `${filename}.tmp`), path.join(directory, filename));
   return {
     id,
-    municipalityId: municipality.id,
-    municipalityCode: municipality.municipalityCode,
-    municipalityName: municipality.name,
+    ...sourceMetadata(municipality),
     filename,
     sourceUrl: source.sourceUrl,
     finalUrl: source.finalUrl,
