@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { load } from 'cheerio';
 import { crawlMunicipality } from '../crawler/crawl.js';
-import { isClientRenderedShell, withBrowserSlot } from '../crawler/rendering.js';
+import { createRenderPolicy, isClientRenderedShell, withBrowserSlot } from '../crawler/rendering.js';
 
 async function listen(server, host) {
   server.listen(0, host);
@@ -120,4 +120,27 @@ test('only one browser runs at a time across sites', async () => {
   assert.equal(peak, 1);
   await assert.rejects(withBrowserSlot(async () => { throw new Error('launch failed'); }), /launch failed/);
   await withBrowserSlot(async () => {}); // A failed task releases its slot.
+});
+
+test('a render waits for pacing only before the page, and fetches a script once', async () => {
+  const throttled = [];
+  const fetched = [];
+  const client = { allowed: async (value) => new URL(value), throttle: async (_signal, url) => { throttled.push(url.pathname); } };
+  const route = (url, resourceType) => {
+    const outcome = {};
+    return { outcome, request: () => ({ url: () => url, resourceType: () => resourceType, method: () => 'GET' }),
+      fetch: async () => { fetched.push(new URL(url).pathname);
+        return { status: () => 200, headers: () => ({ 'content-type': 'text/javascript' }), body: async () => Buffer.from('app()') }; },
+      fulfill: async (value) => { outcome.fulfilled = value; },
+      abort: async () => { outcome.aborted = true; } };
+  };
+  const policy = createRenderPolicy(client);
+  const base = 'https://cache-test.example.se';
+  for (const [path, type] of [['/', 'document'], ['/app.js', 'script'], ['/data.json', 'fetch'], ['/sida', 'document'], ['/app.js', 'script']]) {
+    const entry = route(`${base}${path}`, type);
+    await policy.route(entry);
+    assert.ok(entry.outcome.fulfilled, path);
+  }
+  assert.deepEqual(throttled, ['/', '/sida']);
+  assert.deepEqual(fetched, ['/', '/app.js', '/data.json', '/sida'], 'the second page reuses the cached script');
 });

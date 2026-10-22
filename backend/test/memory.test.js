@@ -29,7 +29,7 @@ test('a finished municipality is dropped from memory but its records stay readab
       const url = `${municipality.websiteUrl}ai`;
       await onPage(article(url), null, { url, crawledAt: '2026-10-22T12:00:00Z', statusCode: 200 });
     } });
-  jobId = (await service.start({ municipalityIds: ['malmo', 'lund'] })).id;
+  jobId = (await service.start({ municipalityIds: ['malmo', 'lund'], maxConcurrentSources: 1 })).id;
   for (let i = 0; i < 200 && (await service.get(jobId)).status === 'running'; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
 
   assert.deepEqual(during.results, [['lund', 'Från lagringen']]);
@@ -42,4 +42,25 @@ test('a finished municipality is dropped from memory but its records stay readab
   assert.deepEqual((await restarted.results(jobId)).results.map(({ municipalityId }) => municipalityId).sort(), ['lund', 'malmo'],
     "the finished municipality's file is not overwritten after its records leave memory");
   assert.equal((await restarted.coverage(jobId)).collectedCount, 2);
+});
+
+test('a crawl runs two sources at a time', async (t) => {
+  const dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'kommun-concurrency-test-'));
+  t.after(() => rm(dataDirectory, { recursive: true, force: true }));
+  let running = 0;
+  let peak = 0;
+  const service = await createCrawlService({ dataDirectory, municipalities, externalSources: [], requireAllMunicipalities: false,
+    async crawl({ municipality, onPage }) {
+      peak = Math.max(peak, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await onPage(null, null, { url: municipality.websiteUrl, crawledAt: '2026-10-22T12:00:00Z', statusCode: 200 });
+      running -= 1;
+    } });
+  const { id } = await service.start({ municipalityIds: ['malmo', 'lund', 'ystad', 'eslov'] });
+  for (let i = 0; i < 200 && (await service.get(id)).status === 'running'; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+  const finished = await service.get(id);
+  assert.equal(finished.status, 'completed');
+  assert.equal(peak, 2);
+  assert.equal(finished.currentSource, null);
+  assert.ok(finished.municipalities.every(({ status }) => status === 'completed'));
 });

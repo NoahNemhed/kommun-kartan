@@ -123,106 +123,128 @@ export async function createCrawlService({
     });
   }
 
+  // Several sources crawl at once; `currentSource` lists those running.
+  function showActive(job, active) {
+    const ids = (filter) => [...active].filter(filter).map(({ id }) => id).join(', ') || null;
+    job.currentSource = ids(() => true);
+    job.currentMunicipality = ids(({ type }) => type !== 'external');
+  }
+
+  async function crawlSource(job, source, active) {
+    const external = source.type === 'external';
+    const progress = (external ? job.externalSources : job.municipalities).find(({ id }) => id === source.id);
+    const identity = sourceMetadata(source);
+    progress.status = 'running';
+    progress.startedAt = new Date().toISOString();
+    active.add(source);
+    showActive(job, active);
+    const keywordsHash = hashKeywords(job.options.keywords);
+    const state = await loadState(source.id, keywordsHash, job.options.incremental !== false);
+    progress.incremental = state.previousState !== null;
+    await save(job);
+    const recordError = async (error) => {
+      job.failedPages += 1;
+      progress.failedPages += 1;
+      job.errors.push({ ...identity, code: 'crawl_error', recordedAt: new Date().toISOString(), ...error });
+      await save(job);
+    };
+    const recordDocument = async (archive) => {
+      const document = await documentModel.store(job.id, source, archive);
+      if (!job.documents.some(({ id }) => id === document.id)) {
+        job.documents.push(document);
+        progress.documentCount += 1;
+      }
+      await save(job);
+      return document.id;
+    };
+    try {
+      await crawl({
+        municipality: source,
+        options: job.options,
+        previousState: state.previousState,
+        pdfCache: stateModel.pdfCache,
+        onDocument: recordDocument,
+        async onPdf(pdf) {
+          const id = createHash('sha256').update(`${sourceKey(source)}:${pdf.url}`).digest('hex');
+          const record = { ...pdf, id, ...identity, reviewStatus: 'unreviewed', type: 'pdf' };
+          job.pdfs.push(record);
+          progress.pdfsRead += 1;
+          if (pdf.matchedKeywords.length) { job.results.push(record); progress.resultCount += 1; }
+          await save(job);
+        },
+        async onBlockedPdf(pdf) {
+          job.blockedPdfs.push({ ...pdf, ...identity });
+          await save(job);
+        },
+        async onDuplicatePdf(pdf) {
+          job.duplicatePdfs.push({ ...pdf, ...identity });
+          await save(job);
+        },
+        async onSite(site) {
+          const index = job.sites.findIndex((entry) => entry.host === site.host && recordSourceId(entry) === source.id);
+          const record = { ...site, ...identity };
+          if (index < 0) job.sites.push(record); else job.sites[index] = record;
+          await save(job);
+        },
+        async onPage(article, archive, observation) {
+          if (archive) article.documentId = await recordDocument(archive);
+          job.pagesCrawled += 1;
+          progress.pagesCrawled += 1;
+          if (observation) job.pages.push({ ...observation, ...identity });
+          if (article) {
+            const id = createHash('sha256').update(`${sourceKey(source)}:${article.url}`).digest('hex');
+            if (!job.results.some((result) => result.id === id)) {
+              job.results.push({
+                id,
+                ...identity,
+                reviewStatus: 'unreviewed',
+                ...article,
+              });
+              progress.resultCount += 1;
+            }
+          }
+          await save(job);
+        },
+        onError: recordError,
+        async onSkipped() {
+          job.robotsSkipped += 1;
+          progress.robotsSkipped += 1;
+          await save(job);
+        },
+      });
+    } catch (error) {
+      await recordError({ url: source.startUrls[0], message: error.message });
+    }
+    const siteErrors = job.errors.filter((entry) => recordSourceId(entry) === source.id);
+    progress.status = progress.pagesCrawled > 0 ? (progress.failedPages ? 'completed_with_errors' : 'completed')
+      : siteErrors.some(({ code }) => ['blocked', 'challenge', 'robots_unavailable', 'rate_limited'].includes(code)) || progress.robotsSkipped > 0 ? 'blocked'
+        : progress.failedPages ? 'failed' : 'empty';
+    progress.finishedAt = new Date().toISOString();
+    if (completedStatuses.has(progress.status)) {
+      try { await saveState(job, source, keywordsHash, state); }
+      catch (error) { console.error(`Unable to save crawl state for ${source.id}:`, error); }
+    }
+    try {
+      await save(job);
+      release(job, source.id);
+    } catch (error) {
+      // The records stay in memory and the next save tries them again.
+      console.error(`Unable to save ${source.id}:`, error);
+    }
+    active.delete(source);
+    showActive(job, active);
+  }
+
   async function run(job) {
     let finalStatus = 'failed';
     try {
-      for (const source of [...municipalities.filter(({ id }) => job.options.municipalityIds.includes(id)), ...externalSources]) {
-        const external = source.type === 'external';
-        const progress = (external ? job.externalSources : job.municipalities).find(({ id }) => id === source.id);
-        const identity = sourceMetadata(source);
-        progress.status = 'running';
-        progress.startedAt = new Date().toISOString();
-        job.currentSource = source.id;
-        job.currentMunicipality = external ? null : source.id;
-        const keywordsHash = hashKeywords(job.options.keywords);
-        const state = await loadState(source.id, keywordsHash, job.options.incremental !== false);
-        progress.incremental = state.previousState !== null;
-        await save(job);
-        const recordError = async (error) => {
-          job.failedPages += 1;
-          progress.failedPages += 1;
-          job.errors.push({ ...identity, code: 'crawl_error', recordedAt: new Date().toISOString(), ...error });
-          await save(job);
-        };
-        const recordDocument = async (archive) => {
-          const document = await documentModel.store(job.id, source, archive);
-          if (!job.documents.some(({ id }) => id === document.id)) {
-            job.documents.push(document);
-            progress.documentCount += 1;
-          }
-          await save(job);
-          return document.id;
-        };
-        try {
-          await crawl({
-            municipality: source,
-            options: job.options,
-            previousState: state.previousState,
-            pdfCache: stateModel.pdfCache,
-            onDocument: recordDocument,
-            async onPdf(pdf) {
-              const id = createHash('sha256').update(`${sourceKey(source)}:${pdf.url}`).digest('hex');
-              const record = { ...pdf, id, ...identity, reviewStatus: 'unreviewed', type: 'pdf' };
-              job.pdfs.push(record);
-              progress.pdfsRead += 1;
-              if (pdf.matchedKeywords.length) { job.results.push(record); progress.resultCount += 1; }
-              await save(job);
-            },
-            async onBlockedPdf(pdf) {
-              job.blockedPdfs.push({ ...pdf, ...identity });
-              await save(job);
-            },
-            async onDuplicatePdf(pdf) {
-              job.duplicatePdfs.push({ ...pdf, ...identity });
-              await save(job);
-            },
-            async onSite(site) {
-              const index = job.sites.findIndex((entry) => entry.host === site.host && recordSourceId(entry) === source.id);
-              const record = { ...site, ...identity };
-              if (index < 0) job.sites.push(record); else job.sites[index] = record;
-              await save(job);
-            },
-            async onPage(article, archive, observation) {
-              if (archive) article.documentId = await recordDocument(archive);
-              job.pagesCrawled += 1;
-              progress.pagesCrawled += 1;
-              if (observation) job.pages.push({ ...observation, ...identity });
-              if (article) {
-                const id = createHash('sha256').update(`${sourceKey(source)}:${article.url}`).digest('hex');
-                if (!job.results.some((result) => result.id === id)) {
-                  job.results.push({
-                    id,
-                    ...identity,
-                    reviewStatus: 'unreviewed',
-                    ...article,
-                  });
-                  progress.resultCount += 1;
-                }
-              }
-              await save(job);
-            },
-            onError: recordError,
-            async onSkipped() {
-              job.robotsSkipped += 1;
-              progress.robotsSkipped += 1;
-              await save(job);
-            },
-          });
-        } catch (error) {
-          await recordError({ url: source.startUrls[0], message: error.message });
-        }
-        const siteErrors = job.errors.filter((entry) => recordSourceId(entry) === source.id);
-        progress.status = progress.pagesCrawled > 0 ? (progress.failedPages ? 'completed_with_errors' : 'completed')
-          : siteErrors.some(({ code }) => ['blocked', 'challenge', 'robots_unavailable', 'rate_limited'].includes(code)) || progress.robotsSkipped > 0 ? 'blocked'
-            : progress.failedPages ? 'failed' : 'empty';
-        progress.finishedAt = new Date().toISOString();
-        if (completedStatuses.has(progress.status)) {
-          try { await saveState(job, source, keywordsHash, state); }
-          catch (error) { console.error(`Unable to save crawl state for ${source.id}:`, error); }
-        }
-        await save(job);
-        release(job, source.id);
-      }
+      const queue = [...municipalities.filter(({ id }) => job.options.municipalityIds.includes(id)), ...externalSources];
+      const active = new Set();
+      const worker = async () => { for (let source; (source = queue.shift());) await crawlSource(job, source, active); };
+      const workers = Array.from({ length: Math.min(job.options.maxConcurrentSources ?? 1, queue.length) }, worker);
+      // Let the other sources finish before reporting a failure.
+      const failure = (await Promise.allSettled(workers)).find(({ status }) => status === 'rejected');
+      if (failure) throw failure.reason;
       finalStatus = job.failedPages ? 'completed_with_errors' : 'completed';
     } catch (error) {
       finalStatus = 'failed';

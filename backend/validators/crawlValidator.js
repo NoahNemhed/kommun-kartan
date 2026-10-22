@@ -34,7 +34,7 @@ export function validateCrawlOptions(input, municipalities, { requireAllMunicipa
   }
   if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 10) throw new ApiError(400, 'maxDepth must be an integer between 0 and 10.');
   const extra = {};
-  for (const [key, min, max] of [['maxPagesPerSite', 1, 2000], ['maxConcurrentSites', 1, 16], ['maxPdfsPerAiPage', 0, 5]]) {
+  for (const [key, min, max] of [['maxPagesPerSite', 1, 2000], ['maxConcurrentSites', 1, 16], ['maxConcurrentSources', 1, 4], ['requestsPerSecond', 1, 4], ['maxPdfsPerAiPage', 0, 5]]) {
     extra[key] = input[key] ?? defaults[key];
     if (!Number.isInteger(extra[key]) || extra[key] < min || extra[key] > max) throw new ApiError(400, `${key} must be an integer between ${min} and ${max}.`);
   }

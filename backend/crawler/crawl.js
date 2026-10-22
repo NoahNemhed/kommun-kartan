@@ -8,17 +8,20 @@ import { aiLinkScore, decoded, discoverSitemap, isBeforeSince, pdfIdentity, site
 import { createPdfProcessor, summarizePdf } from './pdf.js';
 import { skipUrlPatterns } from '../config/crawler.js';
 import { prepareEmbeddedPage } from './embedded-content.js';
-import { createRenderPolicy, isClientRenderedShell, readableText, renderLaunchContext, withBrowserSlot } from './rendering.js';
+import { createRenderPolicy, isClientRenderedShell, readableText, renderLaunchContext, waitForContent, withBrowserSlot } from './rendering.js';
 
 export async function crawlMunicipality({ municipality, options, onPage, onDocument = async () => {},
   onPdf = async () => {}, onBlockedPdf = async () => {}, onDuplicatePdf = async () => {},
-  onSite = async () => {}, onError, onSkipped, delaySecs = 1, pdfProcessor: suppliedProcessor,
+  onSite = async () => {}, onError, onSkipped, delaySecs = 1 / (options.requestsPerSecond ?? 1), pdfProcessor: suppliedProcessor,
   launchContext = renderLaunchContext, previousState = null, pdfCache = null }) {
   const limit = options.maxPagesPerMunicipality ?? options.limit ?? null;
   const fallbackPageCap = options.maxPagesPerSite ?? 2000;
   const since = options.since ?? '2025-01-01';
   const maxDepth = options.maxDepth ?? 10;
   const concurrency = options.maxConcurrentSites ?? 4;
+  // At most `requestsPerSecond` requests start per site (fewer under a
+  // robots.txt crawl-delay), with enough in flight to keep that pace.
+  const requestsAtOnce = options.requestsPerSecond ?? 1;
   const maxDocuments = options.maxDocumentsPerMunicipality ?? 1000;
   const maxPdfsOnAiPage = options.maxPdfsPerAiPage ?? 5;
   const renderEnabled = options.render !== false;
@@ -250,7 +253,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
       }],
       async requestHandler({ page, request, response, parseWithCheerio }) {
         // Wait for client-side data requests; a page that keeps polling still renders.
-        await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
+        await waitForContent(page);
         const url = normalizeCrawlUrl(page.url(), request.url, municipality.allowedHosts) ?? request.url;
         const $ = await parseWithCheerio();
         if (isChallengePage($)) {
@@ -303,7 +306,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
       const initial = site.pending.splice(0).sort((a, b) => b.userData.priority - a.userData.priority);
       await site.queue.addRequests(initial);
       const crawler = new CheerioCrawler({
-        requestQueue: site.queue, httpClient: client, maxConcurrency: 1, maxRequestRetries: 2,
+        requestQueue: site.queue, httpClient: client, maxConcurrency: requestsAtOnce, maxRequestRetries: 2,
         useSessionPool: false, navigationTimeoutSecs: 60, requestHandlerTimeoutSecs: 600,
         respectRobotsTxtFile: false,
         additionalMimeTypes: [...Object.keys(documentTypes), 'application/octet-stream'],

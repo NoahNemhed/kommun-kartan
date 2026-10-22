@@ -44,8 +44,9 @@ test('production policy always schedules all 33 municipalities plus Dataportal a
     async crawl({ municipality, onPage }) {
       visited.push(municipality.id);
       const active = await service.get(started.id);
-      assert.equal(active.currentSource, municipality.id);
-      assert.equal(active.currentMunicipality, municipality.type === 'external' ? null : municipality.id);
+      // Sources run two at a time; both are listed while running.
+      assert.ok(active.currentSource.split(', ').includes(municipality.id));
+      assert.equal(active.currentMunicipality?.split(', ').includes(municipality.id) ?? false, municipality.type !== 'external');
       await onPage(null, null, { url: municipality.startUrls[0], crawledAt: new Date().toISOString() });
     },
   });
