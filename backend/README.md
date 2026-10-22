@@ -471,9 +471,12 @@ No external OCR service receives document images. Files and JSON can contain
 names and other personal data; choose retention and access rules for your deployment.
 The code does not automatically redact people from source material.
 
-Data is Git-ignored and survives local server restarts. Interrupted jobs retain
-partial results and are marked interrupted; they must be started again. On
-Render, use [Firestore storage](#firestore-storage).
+Data is Git-ignored and survives local server restarts. A crawl whose process
+stopped keeps its partial results and is marked interrupted when the next crawl
+starts; it must be started again. Until then it stays `running`, and
+classification skips it. `npm run classify` and the API only read crawls, so
+they never touch a crawl running in another process. On Render, use
+[Firestore storage](#firestore-storage).
 
 ## Validation and known gaps
 

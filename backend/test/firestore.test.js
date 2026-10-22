@@ -65,16 +65,20 @@ test('Firestore storage keeps results, PDFs, progress and crawl state across res
   assert.deepEqual((await firestore.collection('pdfCache').doc('b'.repeat(64)).get()).data().pages[0].text, 'AI');
 });
 
-test('a crawl left running in Firestore is marked interrupted on startup', { skip: !emulator && 'FIRESTORE_EMULATOR_HOST not set' }, async () => {
+test('a crawl left running in Firestore is left alone by readers and marked interrupted by the next crawl', { skip: !emulator && 'FIRESTORE_EMULATOR_HOST not set' }, async () => {
   const { connectFirestore } = await import('../models/firestore/client.js');
   const firestore = connectFirestore({ projectId: 'demo-kommunkartan' });
   const id = '00000000-0000-4000-8000-000000000001';
   await firestore.collection('crawls').doc(id).set({ id, status: 'running', startedAt: '2026-10-21T10:00:00Z', options: { municipalityIds: ['malmo'] },
     municipalities: [{ id: 'malmo', status: 'running' }], externalSources: [], errors: [] });
-  const service = await createCrawlService({ storage: 'firestore', firestore, municipalities, externalSources: [], requireAllMunicipalities: false });
+  const service = await createCrawlService({ storage: 'firestore', firestore, municipalities, externalSources: [], requireAllMunicipalities: false,
+    async crawl({ municipality, onPage }) { await onPage(null, null, { url: municipality.websiteUrl, crawledAt: '2026-10-21T12:00:00Z', statusCode: 200 }); } });
+  assert.equal((await service.get(id)).status, 'running', 'creating the service, as classification does, changes nothing');
+  const next = await service.start({ municipalityIds: ['malmo'] });
   const job = await service.get(id);
   assert.equal(job.status, 'interrupted');
   assert.equal(job.municipalities[0].status, 'interrupted');
+  for (let i = 0; i < 200 && (await service.get(next.id)).status === 'running'; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
 });
 
 test('classifications are stored per municipality in Firestore', { skip: !emulator && 'FIRESTORE_EMULATOR_HOST not set' }, async () => {
@@ -85,7 +89,8 @@ test('classifications are stored per municipality in Firestore', { skip: !emulat
   const crawlService = { async list() { return [{ id: 'c1', status: 'completed', municipalities: [{ id: 'malmo', status: 'completed' }] }]; },
     async results() { return { results: [{ id: 'r1', url: 'https://malmo.se/ai', title: 'AI', type: 'html', text, municipalityId: 'malmo', municipalityCode: '1280' }] }; } };
   const gemini = { model: 'fake', async generateJson() {
-    return { summary: 'Riktlinjer finns.', criteria: [{ id: '01', points: 15, rationale: 'Antagna riktlinjer.', evidence: [{ source: 'S1', quote: 'Kommunstyrelsen antog riktlinjer för användning av generativ AI' }] }] };
+    return { summary: 'Riktlinjer finns.', criteria: [{ id: '01', points: 15, rationale: 'Antagna riktlinjer.', evidence: [{ source: 'S1', quote: 'Kommunstyrelsen antog riktlinjer för användning av generativ AI',
+      solution: 'Riktlinjer för generativ AI', status: 'infört', audience: 'personal', scope: 'hela kommunen' }] }] };
   } };
   const service = createClassificationService({ crawlService, storage: 'firestore', firestore, municipalities: municipalities.slice(0, 1), gemini });
   assert.equal((await service.classify({})).status, 'completed');

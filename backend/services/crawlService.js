@@ -55,10 +55,15 @@ export async function createCrawlService({
     return crawlModel.findById(id, options);
   }
 
-  // Saved results survive a restart. An interrupted job must be started again.
-  for (const id of await (crawlModel.listRunningIds?.() ?? crawlModel.listIds())) {
-    const job = await readJob(id);
-    if (job.status === 'running') {
+  // Saved results survive a restart. A job left `running` by a crawl process
+  // that stopped is marked interrupted when the next crawl starts; it must be
+  // started again. Only start() does this: classification and other readers
+  // also create this service, and must not touch a crawl running in another
+  // process.
+  async function recoverInterrupted() {
+    for (const id of await (crawlModel.listRunningIds?.() ?? crawlModel.listIds())) {
+      const job = await readJob(id);
+      if (job.status !== 'running') continue;
       job.status = 'interrupted';
       job.currentSource = null;
       job.currentMunicipality = null;
@@ -222,6 +227,8 @@ export async function createCrawlService({
     },
     async start(input) {
       const options = validateCrawlOptions(input, municipalities, { requireAllMunicipalities });
+      if (activeJob) throw new ApiError(409, `Crawl ${activeJob.id} is already running.`);
+      await recoverInterrupted();
       if (activeJob) throw new ApiError(409, `Crawl ${activeJob.id} is already running.`);
       const job = {
         id: randomUUID(),

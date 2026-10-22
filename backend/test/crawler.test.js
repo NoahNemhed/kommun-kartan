@@ -158,9 +158,12 @@ test('real Crawlee + Express: discovery, robots, results, limits, errors and per
   interrupted.status = 'running';
   await writeFile(filename, JSON.stringify(interrupted));
   const restarted = await createCrawlService({ dataDirectory, municipalities, crawl });
-  assert.equal((await restarted.get(started.id)).status, 'interrupted');
+  assert.equal((await restarted.get(started.id)).status, 'running', 'creating the service, as classification does, leaves a running crawl alone');
   assert.deepEqual((await restarted.results(started.id)).results, results);
   assert.deepEqual((await restarted.documents(started.id)).documents, documents);
   assert.equal((await restarted.list()).length, 4);
+  const next = await restarted.start({ maxPagesPerMunicipality: 1, incremental: false });
+  assert.equal((await restarted.get(started.id)).status, 'interrupted', 'the next crawl marks the stopped one interrupted');
+  await waitForJob(restarted, next.id);
   await assert.rejects(service.get('not-a-job'), { status: 404 });
 });
