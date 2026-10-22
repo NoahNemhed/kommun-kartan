@@ -173,7 +173,7 @@ test('an external source failure preserves completed municipality data and is no
   assert.ok(coverage.municipalities.every(({ errors }) => errors.length === 0));
 });
 
-test('restart marks both running and pending external sources interrupted without starting another crawl', async (t) => {
+test('readers leave a running crawl alone; the next crawl marks its running and pending sources interrupted', async (t) => {
   const dataDirectory = await temporaryDirectory(t);
   const id = randomUUID();
   const otherExternal = { ...dataportal, id: 'another-portal', name: 'Another test portal' };
@@ -190,15 +190,19 @@ test('restart marks both running and pending external sources interrupted withou
   const service = await createCrawlService({ dataDirectory, municipalities: testMunicipalities,
     externalSources: [dataportal, otherExternal], async crawl() { calls += 1; },
   });
+  const untouched = await service.get(id);
+  assert.deepEqual([untouched.status, untouched.currentSource, untouched.finishedAt, untouched.externalSources.map(({ status }) => status)],
+    ['running', dataportal.id, null, ['running', 'pending']], 'creating the service, as classification does, changes nothing');
+  assert.equal(calls, 0);
+  const next = await service.start({ municipalityIds: ['malmo'] });
   const interrupted = await service.get(id);
   assert.equal(interrupted.status, 'interrupted');
   assert.ok(interrupted.finishedAt);
   assert.equal(interrupted.municipalities[0].status, 'completed');
   assert.deepEqual(interrupted.externalSources.map(({ status }) => status), ['interrupted', 'interrupted']);
-  assert.equal(calls, 0);
+  await waitForJob(service, next.id);
   const restarted = await createCrawlService({ dataDirectory, municipalities: testMunicipalities,
     externalSources: [dataportal, otherExternal], async crawl() { calls += 1; },
   });
   assert.deepEqual(await restarted.get(id), interrupted);
-  assert.equal(calls, 0);
 });
