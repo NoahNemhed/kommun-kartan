@@ -40,14 +40,14 @@ export function createClassificationService({
   // Each municipality is classified from the newest crawl in which it
   // finished: incremental crawls fetch every earlier match again, so that crawl
   // holds all current material. A crawl where the municipality failed or was
-  // blocked is passed over, so an outage does not erase its sources.
+  // blocked is passed over, so an outage does not erase its sources. A crawl
+  // still running counts for the municipalities it has already finished.
   async function loadRecords(municipalityIds) {
     const crawls = await crawlService.list();
     const results = new Map();
     const byMunicipality = new Map();
     for (const id of municipalityIds) {
-      const crawl = crawls.find(({ status, municipalities: progress = [] }) => status !== 'running'
-        && progress.some((entry) => entry.id === id && finishedStatuses.has(entry.status)));
+      const crawl = crawls.find(({ municipalities: progress = [] }) => progress.some((entry) => entry.id === id && finishedStatuses.has(entry.status)));
       if (!crawl) continue;
       if (!results.has(crawl.id)) results.set(crawl.id, (await crawlService.results(crawl.id)).results ?? []);
       const records = results.get(crawl.id).filter(({ municipalityId }) => municipalityId === id);
