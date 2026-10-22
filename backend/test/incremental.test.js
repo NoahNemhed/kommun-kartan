@@ -45,11 +45,14 @@ async function crawl(base, { options, ...extra } = {}) {
   return result;
 }
 
-test('sign-in, intranet and menu sections are skipped unless the URL looks AI-related', { timeout: 30_000 }, async (t) => {
+test('sign-in, intranet, menu and library catalogue sections are skipped unless the URL looks AI-related', { timeout: 30_000 }, async (t) => {
   const { base, requests } = await site(t, {
     '/sitemap.xml': { type: 'application/xml', body: '<urlset></urlset>' },
     '/': '<main><a href="/intranat/start.html">Intranät</a><a href="/loggain?redirect=%2F">Logga in</a>'
-      + '<a href="/mat/matsedlar.html">Matsedlar</a><a href="/intranat/ai-policy">AI-policy</a><a href="/nyheter">Nyheter</a></main>',
+      + '<a href="/mat/matsedlar.html">Matsedlar</a><a href="/intranat/ai-policy">AI-policy</a><a href="/nyheter">Nyheter</a>'
+      + '<a href="/c/portal/update_language?languageId=de_DE&amp;p_l_id=407172">Deutsch</a>'
+      + '<a href="/startsida?_listResult_WAR_arenaportlet_INSTANCE_x=%2FlistResult%2F%3Fwicket%3Ainterface%3D1">Bok</a>'
+      + '<a href="/web/arena/titel?p_p_id=crDetailWicket&amp;p_p_lifecycle=1">Titel</a></main>',
     '/nyheter': '<main>Nyheter</main>',
     '/intranat/ai-policy': '<main>AI-policy för personal</main>',
   });
@@ -57,7 +60,8 @@ test('sign-in, intranet and menu sections are skipped unless the URL looks AI-re
   assert.ok(requests.includes('/nyheter'));
   assert.ok(requests.includes('/intranat/ai-policy'), 'AI-looking URLs bypass skip rules');
   for (const skipped of ['/intranat/start.html', '/loggain?redirect=%2F', '/mat/matsedlar.html']) assert.ok(!requests.includes(skipped), skipped);
-  assert.equal(sites.at(-1).skippedByRule, 3);
+  assert.ok(!requests.some((url) => /arenaportlet|\/c\/portal\/|p_p_id/.test(url)), 'library catalogue and portal links are not fetched');
+  assert.equal(sites.at(-1).skippedByRule, 6);
 });
 
 test('large sitemaps skip pages unchanged since the last complete crawl, except AI URLs and earlier matches', { timeout: 30_000 }, async (t) => {

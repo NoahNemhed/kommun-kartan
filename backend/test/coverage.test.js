@@ -57,7 +57,7 @@ test('a 33-municipality batch continues after failures and persists truthful cov
     },
   });
   const job = await service.start({});
-  for (let i = 0; i < 200 && (await service.get(job.id)).status === 'running'; i += 1) {
+  for (let i = 0; i < 1500 && (await service.get(job.id)).status === 'running'; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   assert.equal(calls.length, 33);

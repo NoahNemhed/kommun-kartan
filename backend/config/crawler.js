@@ -14,4 +14,7 @@ export const skipUrlPatterns = [
   /\/matsed(?:el|lar)(?:[/?.]|$)/i,
   /[?&](?:q|query|search|sok|searchquery)=/i,
   /[?&]print=/i,
+  // Library catalogues (Axiell Arena on Liferay): endless record, search and
+  // language links, and Liferay portal actions.
+  /arenaportlet|wicket|\/c\/portal\/|[?&]p_p_id=/i,
 ];
