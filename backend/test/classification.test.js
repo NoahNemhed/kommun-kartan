@@ -6,8 +6,8 @@ import test from 'node:test';
 import { createApp } from '../app.js';
 import { buildPrompt, responseSchema } from '../classifier/prompt.js';
 import { redactPersonalData } from '../classifier/privacy.js';
-import { collectRecords, excerpt, selectSources } from '../classifier/sources.js';
-import { quoteInSource, validateClassification } from '../classifier/validate.js';
+import { collectRecords, excerpt, removeBoilerplate, selectSources } from '../classifier/sources.js';
+import { allowedPoints, quoteInSource, validateClassification } from '../classifier/validate.js';
 import { classificationLimits, criteria, maximumScore } from '../config/criteria.js';
 import { summarizePdf } from '../crawler/pdf.js';
 import { cleanText } from '../crawler/text.js';
@@ -19,6 +19,8 @@ const municipalities = [
 ];
 const policyText = 'Kommunstyrelsen antog den 12 mars 2025 riktlinjer för användning av generativ AI i kommunens verksamheter. Kontakt: anna.svensson@malmo.se, 040-34 10 00.';
 const pilotText = 'Socialförvaltningen har genomfört ett pilotprojekt där AI-stöd används för att sammanfatta ärenden. Piloten utvärderades under hösten.';
+const adopted = { solution: 'Riktlinjer för generativ AI', status: 'infört', audience: 'personal', scope: 'hela kommunen' };
+const pilot = { solution: 'AI-stöd för ärendesammanfattning', status: 'pilot', audience: 'personal', scope: 'en verksamhet' };
 const record = (id, url, text, extra = {}) => ({ id, url, text, title: id, type: 'html', municipalityId: 'malmo', municipalityCode: '1280',
   matchedKeywords: ['AI'], score: 1, crawledAt: '2026-10-21T12:00:00Z', ...extra });
 
@@ -64,21 +66,69 @@ test('sources are numbered, ranked per criterion and cut to passages within the 
   assert.equal(maximumScore, 100);
 });
 
-test('terms inside links do not count, so catalogue URLs do not take a criterion slot', () => {
-  const catalogue = `Bok Air. Omslag: https://api.axiell.com/assets/api/assets/6943f4bb ${'Lägg på minneslista. '.repeat(10)}`;
+test('only pages that mention AI outside links, image notes and catalogues are sent', () => {
   const filler = 'Information om parkering och avfall. '.repeat(10);
   const sources = selectSources([record('a', 'https://malmo.se/a', policyText), record('f', 'https://malmo.se/f', filler),
-    record('lib', 'https://bibliotek.malmo.se/results', catalogue)], { ...classificationLimits, maxSources: 2 });
-  assert.deepEqual(sources.map(({ id }) => id), ['a', 'f']);
+    record('link', 'https://malmo.se/l', `${filler} Omslag: https://api.axiell.com/assets/ai-bok`),
+    record('img', 'https://malmo.se/img', `${filler} Bilden är skapad med hjälp av AI.`),
+    record('sq', 'https://malmo.se/sq', `${filler} Ne gjuhën shqipe ai ka shkruar.`),
+    record('lib', 'https://bibliotek.malmo.se/results?q=ai', `Kommunen använder AI. ${filler}`),
+    record('arena', 'https://bibliotek.malmo.se/startsida?_listResult_WAR_arenaportlet=x', `Kommunen använder AI. ${filler}`)]);
+  assert.deepEqual(sources.map(({ id }) => id), ['a']);
   assert.ok(excerpt(`${'x '.repeat(3000)}https://api.example.se/öppna-data ${'y '.repeat(3000)}`, 100).startsWith('x x'), 'no excerpt window opens at a link');
+});
+
+test('menus and other text repeated across pages are removed before ranking', () => {
+  const menu = 'Förskola Grundskola Kvalitet och utveckling AI i undervisningen Digital undervisning Kulturskolan';
+  const topics = ['skolskjuts till Oxie', 'läsårstider och lov', 'fritidshem på eftermiddagen', 'modersmål och studiehandledning', 'skolval inför hösten', 'elevhälsa och kurator'];
+  const pages = topics.map((topic, i) => record(`p${i}`, `https://malmo.se/skola/${i}`, `${menu} Här finns information om ${topic}.`));
+  const aiPage = record('ai', 'https://malmo.se/skola/ai', `${menu} Lärarna testar ett AI-verktyg för planering av lektioner.`);
+  const [cleaned] = removeBoilerplate(pages.map(({ text }) => text));
+  assert.ok(!cleaned.includes('AI i undervisningen') && cleaned.includes('skolskjuts till Oxie'));
+  assert.equal(cleaned.length, pages[0].text.length, 'positions are kept');
+  const sources = selectSources([...pages, aiPage]);
+  assert.deepEqual(sources.map(({ id }) => id), ['ai'], 'a menu item alone does not make a page an AI source');
+  assert.ok(!sources[0].excerpt.includes('Kulturskolan') && sources[0].excerpt.includes('AI-verktyg'), 'the menu is not sent either');
+  assert.deepEqual(removeBoilerplate([menu, menu, menu, menu]), [menu, menu, menu, menu], 'fewer than five pages are never treated as repeated');
+});
+
+test('points drop to the rubric level that the classified quotes support', () => {
+  const [policy, , pilots, services, data] = criteria.map(({ rubric }) => rubric);
+  const school = { solution: 'Riktlinjer för AI i skolan', status: 'infört', audience: 'personal', scope: 'en verksamhet' };
+  assert.equal(allowedPoints(policy, 15, [school]), 8, 'guidelines for one administration are not a municipal policy');
+  assert.equal(allowedPoints(policy, 15, [adopted]), 15);
+  assert.equal(allowedPoints(policy, 10, [adopted]), 8, 'points between levels go down to the level below');
+  assert.equal(allowedPoints(policy, 15, []), 0);
+  const chat = { solution: 'GDPR-säkrad chatt för lärare', status: 'infört', audience: 'personal', scope: 'en verksamhet' };
+  const hub = { solution: 'EduDataHub', status: 'planerat', audience: 'personal', scope: 'en verksamhet' };
+  assert.equal(allowedPoints(pilots, 25, [chat, hub]), 15, 'a planned project is not a second pilot');
+  assert.equal(allowedPoints(pilots, 25, [chat, { ...chat, solution: 'gdpr-säkrad chatt för lärare' }]), 15, 'the same solution twice is one');
+  assert.equal(allowedPoints(pilots, 25, [chat, pilot]), 25);
+  assert.equal(allowedPoints(pilots, 25, [hub]), 6);
+  assert.equal(allowedPoints(services, 10, [chat]), 0, 'a tool for teachers is not a service for residents');
+  assert.equal(allowedPoints(services, 20, [{ ...chat, audience: 'invånare', status: 'pilot' }]), 10);
+  assert.equal(allowedPoints(data, 20, [{ solution: 'Intern dataplattform', status: 'planerat', audience: 'personal', scope: 'en verksamhet' }]), 4);
+});
+
+test('a solution cited as a pilot does not also count as strategy', () => {
+  const sources = selectSources([record('c', 'https://malmo.se/c', pilotText)]);
+  const quote = 'genomfört ett pilotprojekt där AI-stöd används';
+  const answer = (strategy) => ({ summary: '', criteria: [
+    { id: '02', points: 5, rationale: 'Del av strategiskt arbete.', evidence: [{ source: 'S1', quote, ...pilot, solution: strategy }] },
+    { id: '03', points: 15, rationale: 'En pilot.', evidence: [{ source: 'S1', quote, ...pilot }] }] });
+  const same = validateClassification(answer('ai-stöd för ärendesammanfattning'), sources);
+  assert.deepEqual(same.criteria.slice(1, 3).map(({ points, evidence }) => [points, evidence.length]), [[0, 0], [15, 1]]);
+  assert.equal(same.criteria[1].claimedPoints, 5);
+  assert.equal(validateClassification(answer('Digitaliseringsplan'), sources).criteria[1].points, 5, 'another solution still counts');
 });
 
 test('at most three verified quotes are kept per criterion', () => {
   const sources = selectSources([record('a', 'https://malmo.se/a', policyText)]);
   const quotes = ['Kommunstyrelsen antog', 'den 12 mars 2025', 'riktlinjer för användning', 'av generativ AI'];
-  const result = validateClassification({ summary: '', criteria: [{ id: '01', points: 15, rationale: 'Antagna.', evidence: quotes.map((quote) => ({ source: 'S1', quote })) }] },
+  const result = validateClassification({ summary: '', criteria: [{ id: '01', points: 15, rationale: 'Antagna.', evidence: quotes.map((quote) => ({ source: 'S1', quote, ...adopted })) }] },
     sources, classificationLimits);
   assert.deepEqual(result.criteria[0].evidence.map(({ quote }) => quote), quotes.slice(0, 3));
+  assert.equal(result.criteria[0].points, 15);
 });
 
 test('no score exists without a verified source quote', () => {
@@ -89,18 +139,21 @@ test('no score exists without a verified source quote', () => {
   const result = validateClassification({
     summary: 'Malmö har riktlinjer. Kontakta anna@malmo.se.',
     criteria: [
-      { id: '01', points: 99, rationale: 'Antagna riktlinjer.', evidence: [{ source: 'S1', quote: 'antog den 12 mars 2025 riktlinjer för användning av generativ AI' }] },
+      { id: '01', points: 99, rationale: 'Antagna riktlinjer.', evidence: [{ source: 'S1', quote: 'antog den 12 mars 2025 riktlinjer för användning av generativ AI', ...adopted }] },
       { id: '02', points: 12, rationale: 'Påstådd strategi.', evidence: [{ source: 'S1', quote: 'Kommunen har en AI-strategi med mål' }] },
-      { id: '03', points: 15, rationale: 'Pilot.', evidence: [{ source: 'S9', quote: pilotText.slice(0, 60) }, { source: 'S2', quote: pilotText.slice(0, 60) }] },
+      { id: '03', points: 15, rationale: 'Pilot.', evidence: [{ source: 'S9', quote: pilotText.slice(0, 60), ...pilot }, { source: 'S2', quote: pilotText.slice(0, 60), ...pilot }] },
       { id: '04', points: 5, rationale: 'Ingen källa.', evidence: [] },
-      { id: '99', points: 50, rationale: 'Okänt kriterium.', evidence: [{ source: 'S1', quote: policyText.slice(0, 40) }] },
+      { id: '99', points: 50, rationale: 'Okänt kriterium.', evidence: [{ source: 'S1', quote: policyText.slice(0, 40), ...adopted }] },
+      { id: '05', points: 20, rationale: 'Oklassat.', evidence: [{ source: 'S1', quote: policyText.slice(0, 40), status: 'publicerat' }] },
     ],
   }, sources);
-  assert.deepEqual(result.criteria.map(({ id, points }) => [id, points]), [['01', 15], ['02', 0], ['03', 15], ['04', 0], ['05', 0]]);
-  assert.equal(result.totalScore, 30);
+  assert.deepEqual(result.criteria.map(({ id, points }) => [id, points]), [['01', 15], ['02', 0], ['03', 15], ['04', 0], ['05', 4]]);
+  assert.equal(result.totalScore, 34);
+  assert.equal(result.criteria[4].evidence[0].status, 'omnämnt', 'an unknown status falls back to the weakest');
+  assert.equal(result.criteria[0].claimedPoints, 15);
   assert.equal(result.maturityLevel.label, 'Initial');
   assert.equal(result.rejectedEvidence, 2, 'a made-up quote and an unknown source are rejected');
-  assert.deepEqual(result.criteria[2].evidence, [{ sourceId: 'c', quote: pilotText.slice(0, 60) }]);
+  assert.deepEqual(result.criteria[2].evidence, [{ sourceId: 'c', quote: pilotText.slice(0, 60), ...pilot }]);
   assert.equal(result.summary, 'Malmö har riktlinjer. Kontakta [e-post].');
 });
 
@@ -125,14 +178,16 @@ test('the service classifies each municipality, links its sources, saves it and 
   const gemini = { model: 'fake-gemini', async generateJson(prompt) {
     prompts.push(prompt);
     return { summary: 'Malmö har antagna riktlinjer och en pilot.', criteria: [
-      { id: '01', points: 15, rationale: 'Riktlinjer antagna av kommunstyrelsen.', evidence: [{ source: 'S1', quote: 'Kommunstyrelsen antog den 12 mars 2025 riktlinjer' }] },
-      { id: '03', points: 15, rationale: 'En genomförd pilot.', evidence: [{ source: 'S2', quote: 'genomfört ett pilotprojekt där AI-stöd används' }] },
+      { id: '01', points: 15, rationale: 'Riktlinjer antagna av kommunstyrelsen.', evidence: [{ source: 'S1', quote: 'Kommunstyrelsen antog den 12 mars 2025 riktlinjer', ...adopted }] },
+      { id: '03', points: 15, rationale: 'En genomförd pilot.', evidence: [{ source: 'S2', quote: 'genomfört ett pilotprojekt där AI-stöd används', ...pilot }] },
     ] };
   } };
   const service = createClassificationService({ crawlService, directory, municipalities, gemini });
   const job = await service.classify({});
   assert.equal(job.status, 'completed');
   assert.deepEqual(job.municipalities.map(({ id, status }) => [id, status]), [['malmo', 'classified'], ['lund', 'no_sources']]);
+  assert.deepEqual(job.models, ['fake-gemini'], 'only models that answered are listed');
+  assert.deepEqual([job.municipalities[0].sourcesReviewed, job.municipalities[0].sourcesCited], [2, 2]);
   assert.equal(prompts.length, 1, 'a municipality without sources is not sent to Gemini');
   assert.ok(prompts[0].includes('Malmö kommun (kommunkod 1280)'));
 
@@ -213,7 +268,7 @@ test('a run stops when the quota is used up and continues later with missingOnly
   let quotaLeft = 1;
   const gemini = { model: 'fake', async generateJson() {
     if (quotaLeft-- <= 0) throw new QuotaExhaustedError('Daily Gemini quota used up for fake.', 3600);
-    return { summary: '', criteria: [{ id: '01', points: 15, rationale: 'Riktlinjer.', evidence: [{ source: 'S1', quote: 'Kommunstyrelsen antog den 12 mars 2025 riktlinjer' }] }] };
+    return { summary: '', criteria: [{ id: '01', points: 15, rationale: 'Riktlinjer.', evidence: [{ source: 'S1', quote: 'Kommunstyrelsen antog den 12 mars 2025 riktlinjer', ...adopted }] }] };
   } };
   const service = createClassificationService({ crawlService, directory, municipalities: three, gemini });
   const first = await service.classify({});

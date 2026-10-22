@@ -9,12 +9,13 @@ try {
   const crawlService = await createCrawlService();
   const service = createClassificationService({ crawlService });
   const job = await service.classify({ ...(values.municipality ? { municipalityIds: values.municipality } : {}), ...(values.missing ? { missingOnly: true } : {}) }, {
-    onProgress(_job, { id, status, totalScore, sourcesCited, error }) {
+    onProgress(_job, { id, status, totalScore, sourcesReviewed, sourcesCited, model, error }) {
       if (status === 'running' || status === 'already_classified') return;
-      console.log(`${id}: ${status}${totalScore === undefined ? '' : ` score=${totalScore} sources=${sourcesCited}`}${error ? ` (${error})` : ''}`);
+      const result = totalScore === undefined ? '' : ` score=${totalScore} reviewed=${sourcesReviewed} cited=${sourcesCited}${status === 'classified' ? ` model=${model}` : ''}`;
+      console.log(`${id}: ${status}${result}${error ? ` (${error})` : ''}`);
     },
   });
-  console.log(`Classification ${job.status} with ${job.model} (prompt v${job.promptVersion}).`);
+  console.log(`Classification ${job.status}${job.models?.length ? ` with ${job.models.join(', ')}` : ''} (prompt v${job.promptVersion}).`);
   if (job.error) console.error(job.error);
   if (job.status !== 'completed') process.exitCode = 1;
 } catch (error) {

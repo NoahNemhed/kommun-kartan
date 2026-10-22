@@ -13,7 +13,49 @@ const minimumCharacters = 50;
 // (api.axiell.com in a library catalogue) is not taken for an open-data API.
 // Same length, so positions still point into the original text.
 const linkPattern = /\b(?:https?:\/\/|www\.)\S+/giu;
-const withoutLinks = (text) => text.replace(linkPattern, (link) => ' '.repeat(link.length));
+// Notes that an image was made with AI say nothing about the municipality's AI work.
+const noisePattern = /(?:skapad|skapade|genererad|genererade|gjord|framtagen)(?: med hjälp av| med| av) (?:generativ )?AI(?![\p{L}\p{N}_])|AI-genererade? (?:bild|bilder|illustration|illustrationer)/giu;
+const blank = (text, pattern) => text.replace(pattern, (match) => ' '.repeat(match.length));
+const searchableText = (text) => blank(blank(text, linkPattern), noisePattern);
+// A page must still mention AI or open data once menus, links and image notes
+// are gone. Acronyms must be in capitals: "ai" is a word in Albanian and OCR noise.
+const acronyms = ['AI', 'LLM'];
+const aiTerms = [termPattern(defaultKeywords.filter((term) => !acronyms.includes(term))), new RegExp(termPattern(acronyms).source, 'gu')];
+const mentionsAi = (text) => aiTerms.some((pattern) => text.search(pattern) >= 0);
+// Library catalogues and search result pages list titles, not municipal work.
+const listingUrl = /arenaportlet|\/(?:results|search|sok|sokresultat)(?:[/?#]|$)|[?&](?:q|query|search)=/i;
+const shingleWords = 6;
+
+// Text repeated on many pages of one municipality (menus, footers, teaser
+// lists) is blanked out, so a menu item such as "AI i undervisningen" does not
+// make every page in that section an AI source. A run of six words counts as
+// repeated when it is found on at least 3 % of the pages, and at least 5.
+// Same length, so positions still point into the original text.
+export function removeBoilerplate(texts) {
+  const minimumPages = Math.max(5, Math.ceil(texts.length * 0.03));
+  const pages = texts.map((text) => {
+    const tokens = [...text.matchAll(/\S+/gu)];
+    const keys = tokens.slice(0, Math.max(0, tokens.length - shingleWords + 1))
+      .map((_, i) => tokens.slice(i, i + shingleWords).map(([word]) => word.toLowerCase()).join(' '));
+    return { tokens, keys };
+  });
+  const counts = new Map();
+  for (const { keys } of pages) for (const key of new Set(keys)) counts.set(key, (counts.get(key) ?? 0) + 1);
+  return texts.map((text, index) => {
+    const { tokens, keys } = pages[index];
+    const repeated = new Array(tokens.length).fill(false);
+    keys.forEach((key, i) => { if (counts.get(key) >= minimumPages) repeated.fill(true, i, i + shingleWords); });
+    if (!repeated.includes(true)) return text;
+    let result = '';
+    let from = 0;
+    tokens.forEach((token, i) => {
+      if (!repeated[i]) return;
+      result += text.slice(from, token.index) + ' '.repeat(token[0].length);
+      from = token.index + token[0].length;
+    });
+    return result + text.slice(from);
+  });
+}
 
 // Groups crawl results by municipality. The same URL, or the same text under
 // several URLs (UI query parameters, encodings), is kept once: the first seen.
@@ -39,7 +81,7 @@ export function collectRecords(crawls) {
 export function excerpt(text, limit) {
   if (text.length <= limit) return text;
   const windows = [];
-  for (const { index } of withoutLinks(text).matchAll(allTerms)) {
+  for (const { index } of searchableText(text).matchAll(allTerms)) {
     const start = Math.max(0, index - 600);
     const end = Math.min(text.length, index + 900);
     const last = windows.at(-1);
@@ -50,17 +92,23 @@ export function excerpt(text, limit) {
   return windows.map(({ start, end }) => text.slice(start, end)).join(' … ').slice(0, limit);
 }
 
-// Chooses what one request sends to the model: the best few sources for each
-// criterion first, then the remaining sources by overall relevance, within the
-// character budget. Sources are numbered S1, S2, … for citation.
+// Chooses what one request sends to the model. Catalogue and search pages are
+// left out, menus and other repeated text are removed, and only pages that
+// still mention AI or open data are kept. The best few sources for each
+// criterion come first, then the rest by relevance, within the character
+// budget. Sources are numbered S1, S2, … for citation.
 export function selectSources(records, limits = classificationLimits) {
-  const candidates = records.map((record) => {
-    const text = redactPersonalData(record.text);
-    const searchable = withoutLinks(text);
+  const pages = records.filter(({ url }) => !listingUrl.test(url ?? ''));
+  const texts = pages.map(({ text }) => redactPersonalData(text));
+  const contents = removeBoilerplate(texts);
+  const candidates = pages.flatMap((record, index) => {
+    const searchable = searchableText(contents[index]);
+    if (!mentionsAi(searchable)) return [];
     const hits = Object.fromEntries(criterionPatterns.map(({ id, pattern }) => [id, [...searchable.matchAll(pattern)].length]));
     const relevance = Object.values(hits).reduce((sum, count) => sum + Math.min(count, 5), 0) + Math.min(record.score ?? 0, 10);
     const limit = record.type === 'pdf' ? limits.maxCharactersPerPdf : limits.maxCharactersPerPage;
-    return { record, text, hits, relevance, excerpt: excerpt(text, limit) };
+    const sent = excerpt(contents[index], limit).replace(/ {2,}/g, ' ').trim();
+    return [{ record, text: texts[index], hits, relevance, excerpt: sent }];
   });
   const byRelevance = [...candidates].sort((a, b) => b.relevance - a.relevance);
   const ordered = [...new Set([

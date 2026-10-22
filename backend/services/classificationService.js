@@ -102,7 +102,8 @@ export function createClassificationService({
         try {
           const record = await classifyMunicipality(municipality, records.get(id), gemini);
           await model.save(record);
-          Object.assign(progress, { status: record.status, totalScore: record.totalScore, sourcesCited: record.sources.length, model: record.model });
+          Object.assign(progress, { status: record.status, totalScore: record.totalScore, sourcesReviewed: record.sourcesReviewed,
+            sourcesCited: record.sources.length, model: record.model });
         } catch (error) {
           Object.assign(progress, { status: error instanceof QuotaExhaustedError ? 'skipped' : 'failed', error: error.message });
           if (error instanceof QuotaExhaustedError) Object.assign(job, { quotaExhausted: true, error: error.message });
@@ -111,6 +112,8 @@ export function createClassificationService({
       }
       job.status = job.quotaExhausted ? 'quota_exhausted'
         : job.municipalities.some(({ status }) => status === 'failed') ? 'completed_with_errors' : 'completed';
+      // The models that answered; a used-up quota moves the client on to the next one.
+      job.models = [...new Set(job.municipalities.map(({ status, model: used }) => status === 'classified' && used).filter(Boolean))];
     } catch (error) {
       job.status = 'failed';
       job.error = error.message;

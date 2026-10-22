@@ -244,23 +244,41 @@ npm run classify -- --missing                     # only municipalities not yet 
    so that one crawl holds all current material, and pages that are gone drop
    out. The same text under several URLs is kept once. Text is cleaned, contact
    details and personal identity numbers are redacted, and long texts are cut
-   to the passages around AI and criterion terms. The best sources per
+   to the passages around AI and criterion terms. Library catalogues and search
+   result pages are left out. Text repeated on many of the municipality's pages
+   (six-word runs on at least 3 % of them, and at least 5: menus, footers,
+   teaser lists) is removed, so a menu item such as "AI i undervisningen" does
+   not turn a whole site section into AI sources. A page is sent only if it
+   still mentions AI or open data outside links and notes such as "Bilden är
+   skapad med hjälp av AI" ("AI" and "LLM" in capitals). The best sources per
    criterion (by the keyword lists in `config/criteria.js`) are sent first: at
    most 40 sources and 200,000 characters, numbered `S1`, `S2`, ….
 2. **Prompt.** A fixed Swedish prompt (`classifier/prompt.js`, `promptVersion`)
-   gives the rubric per criterion and asks for points, a rationale and verbatim
-   quotes with source numbers, as JSON (structured output, temperature 0).
-   People are never named or assessed; names in quotes become `[namn]`.
+   gives the rubric levels per criterion and what does not count, and asks for
+   up to three verbatim quotes per criterion, each classified by solution,
+   status (`infört`, `pilot`, `planerat`, `omnämnt`), audience (`invånare`,
+   `elever`, `personal`, `företag`, `okänd`) and scope (`hela kommunen`, `en
+   verksamhet`), then a rationale and one of the rubric's point levels, as JSON
+   (structured output, temperature 0). People are never named or assessed;
+   names in quotes become `[namn]`.
 3. **Validation.** No score exists without a source: a quote counts only if it
    appears in the cited source's text (`[namn]` and `…` may stand for omitted
-   text). Unknown sources and unverifiable quotes are dropped, a criterion left
-   without evidence gets 0, and points are capped at the criterion maximum.
+   text). Unknown sources and unverifiable quotes are dropped, and a criterion
+   left without evidence gets 0. Each rubric level in `config/criteria.js` has
+   a `requires` check on the classified quotes, and the points drop to the
+   highest level at or below the claimed points that the quotes meet: 15 for
+   01 needs an adopted policy for the whole municipality, 25 for 03 two
+   different solutions in use or in pilot, 04 quotes about services residents
+   use. A solution cited under 03 does not count under 02, so one project is
+   not scored as both a pilot and a strategy. The model's own points are kept
+   as `claimedPoints`. `npm run classify` prints the sources reviewed and cited
+   and the model that answered for each municipality.
 4. **Index.** The total (0–100) and maturity level (Låg, Initial, Pilot,
    Etablerad) match `AiReadinessIndex.kt`.
 5. **Storage.** The latest result per municipality is saved in
    `classifications/{municipalityId}` (Firestore) or
    `data/classifications/{municipalityId}.json` (local), with the model, prompt
-   version, crawl ID, per-criterion points, rationale and evidence quotes, and
+   version, crawl ID, per-criterion points, rationale and classified evidence quotes, and
    the cited sources (result ID, URL, title, type, dates, SHA-256 and which
    criteria they support). A municipality without sources gets `no_sources` and
    0 points without a Gemini call. A failed call keeps the previous result.
