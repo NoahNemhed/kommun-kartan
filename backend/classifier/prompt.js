@@ -2,7 +2,7 @@ import { criteria, maximumScore } from '../config/criteria.js';
 import { namePlaceholder } from './privacy.js';
 
 // Bump when the prompt or rubric changes, so stored scores show which version made them.
-export const promptVersion = '2';
+export const promptVersion = '3';
 
 export const responseSchema = {
   type: 'object',
@@ -18,6 +18,7 @@ export const responseSchema = {
           rationale: { type: 'string', description: 'Motivering på svenska, en till tre meningar.' },
           evidence: {
             type: 'array',
+            description: 'Upp till tre citat, helst från olika källor.',
             items: {
               type: 'object',
               properties: {
@@ -56,7 +57,7 @@ ${criteriaText}
 
 REGLER
 1. Använd bara de numrerade källorna nedan. Gissa inte och använd inte egen kunskap om kommunen.
-2. Varje poäng måste styrkas med minst ett ordagrant citat ur en källa. Utan citat blir poängen 0.
+2. Varje poäng måste styrkas med ordagranna citat ur källorna. Ge upp till tre citat per kriterium, helst från olika källor, så att hela underlaget syns. Utan citat blir poängen 0.
 3. Citat ska kopieras exakt ur källtexten, högst 300 tecken. Hitta inte på, sammanfatta eller översätt citat.
 4. Välj poäng enligt skalan. Mellanliggande poäng är tillåtna när underlaget ligger mellan två nivåer.
 5. Bedöm kommunen som organisation. Namnge, citera eller bedöm aldrig enskilda personer. Om ett citat innehåller ett personnamn, ersätt namnet med ${namePlaceholder}.

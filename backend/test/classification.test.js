@@ -73,6 +73,14 @@ test('terms inside links do not count, so catalogue URLs do not take a criterion
   assert.ok(excerpt(`${'x '.repeat(3000)}https://api.example.se/öppna-data ${'y '.repeat(3000)}`, 100).startsWith('x x'), 'no excerpt window opens at a link');
 });
 
+test('at most three verified quotes are kept per criterion', () => {
+  const sources = selectSources([record('a', 'https://malmo.se/a', policyText)]);
+  const quotes = ['Kommunstyrelsen antog', 'den 12 mars 2025', 'riktlinjer för användning', 'av generativ AI'];
+  const result = validateClassification({ summary: '', criteria: [{ id: '01', points: 15, rationale: 'Antagna.', evidence: quotes.map((quote) => ({ source: 'S1', quote })) }] },
+    sources, classificationLimits);
+  assert.deepEqual(result.criteria[0].evidence.map(({ quote }) => quote), quotes.slice(0, 3));
+});
+
 test('no score exists without a verified source quote', () => {
   const sources = selectSources([record('a', 'https://malmo.se/a', policyText), record('c', 'https://malmo.se/c', pilotText)]);
   assert.ok(quoteInSource('Kommunstyrelsen antog den 12 mars 2025 riktlinjer', sources[0].text));

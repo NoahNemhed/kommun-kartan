@@ -33,6 +33,7 @@ export function validateClassification(response, sources, limits = classificatio
     const answer = answers.get(id) ?? {};
     const evidence = [];
     for (const item of Array.isArray(answer.evidence) ? answer.evidence : []) {
+      if (evidence.length >= limits.maxQuotesPerCriterion) break;
       const source = byRef.get(String(item?.source ?? '').trim().replace(/^\[|\]$/g, ''));
       const quote = redactPersonalData(String(item?.quote ?? '').trim()).slice(0, limits.maxQuoteCharacters);
       if (!source || !quoteInSource(quote, source.text) || evidence.some((entry) => entry.sourceId === source.id && entry.quote === quote)) {
