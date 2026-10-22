@@ -51,12 +51,14 @@ export async function createCrawlModel({ dataDirectory, municipalities = [], ext
   const savedPartitions = new Map();
 
   return {
-    save(job) {
+    // `released.ids` are finished sources whose records the service has saved
+    // and dropped from memory; their files are complete and never rewritten.
+    save(job, released = { ids: new Set() }) {
       const snapshot = JSON.parse(JSON.stringify(job));
       const filename = `${crawlDirectory(dataDirectory, snapshot.id)}.json`;
       const { manifest, partitions } = partitionJob(snapshot);
       // Validate every target before writing any part of a snapshot.
-      const files = partitions.map((partition) => ({ partition,
+      const files = partitions.filter((partition) => !released.ids.has(recordSourceId(partition))).map((partition) => ({ partition,
         filename: path.join(municipalityCrawlDirectory(dataDirectory, recordSourceId(partition), snapshot.id), 'crawl.json') }));
       // Capture each snapshot before queuing it; concurrent callbacks must not
       // race on the same temporary file or publish an older snapshot last.
