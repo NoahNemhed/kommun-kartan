@@ -135,6 +135,19 @@ export function createFirestoreCrawlModel({ db, flushIntervalMs = 10_000 }) {
       }
       return job;
     },
+    // Only the given municipalities' results: a whole crawl is thousands of
+    // reads, while classification needs a few municipalities' matches.
+    async findResults(id, municipalityIds) {
+      if (!jobIdPattern.test(id)) throw new ApiError(404, 'Crawl not found.');
+      const reference = crawls.doc(id);
+      const snapshot = await reference.get();
+      if (!snapshot.exists) throw new ApiError(404, 'Crawl not found.');
+      const chunks = [];
+      // Firestore allows at most 30 values in an `in` filter.
+      for (let index = 0; index < municipalityIds.length; index += 30) chunks.push(municipalityIds.slice(index, index + 30));
+      const queries = await Promise.all(chunks.map((ids) => reference.collection('results').where('municipalityId', 'in', ids).get()));
+      return { status: snapshot.data().status, results: queries.flatMap(({ docs }) => docs.map((entry) => entry.data())) };
+    },
     async listIds() {
       return (await crawls.listDocuments()).map(({ id }) => id).filter((id) => jobIdPattern.test(id));
     },

@@ -208,6 +208,8 @@ pdfCache/{sha256}                 extracted PDF page text
 
 - A source's records are written once, when that source finishes; job progress
   at most every 10 seconds. A crash loses only the unfinished source.
+- Classification queries only the results of the municipalities it classifies,
+  not the whole crawl: each document read counts toward the daily read quota.
 - Original HTML/PDF files are not archived: records keep the URL and SHA-256, and
   the download endpoint returns 404. Full per-page lists are not stored.
 - Text is capped to fit Firestore's 1 MiB document limit and flagged

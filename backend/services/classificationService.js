@@ -44,14 +44,20 @@ export function createClassificationService({
   // still running counts for the municipalities it has already finished.
   async function loadRecords(municipalityIds) {
     const crawls = await crawlService.list();
-    const results = new Map();
-    const byMunicipality = new Map();
+    // Each municipality uses its newest crawl; each crawl is read once, for
+    // only the municipalities that use it.
+    const chosen = new Map();
     for (const id of municipalityIds) {
       const crawl = crawls.find(({ municipalities: progress = [] }) => progress.some((entry) => entry.id === id && finishedStatuses.has(entry.status)));
-      if (!crawl) continue;
-      if (!results.has(crawl.id)) results.set(crawl.id, (await crawlService.results(crawl.id)).results ?? []);
-      const records = results.get(crawl.id).filter(({ municipalityId }) => municipalityId === id);
-      byMunicipality.set(id, { crawlId: crawl.id, records: collectRecords([{ id: crawl.id, results: records }]).get(id) ?? [] });
+      if (crawl) chosen.set(crawl.id, [...(chosen.get(crawl.id) ?? []), id]);
+    }
+    const byMunicipality = new Map();
+    for (const [crawlId, ids] of chosen) {
+      const results = (await crawlService.results(crawlId, { municipalityIds: ids })).results ?? [];
+      for (const id of ids) {
+        const records = results.filter(({ municipalityId }) => municipalityId === id);
+        byMunicipality.set(id, { crawlId, records: collectRecords([{ id: crawlId, results: records }]).get(id) ?? [] });
+      }
     }
     return byMunicipality;
   }
