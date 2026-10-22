@@ -5,6 +5,25 @@ import { botName } from './http-client.js';
 // keeps a browser render to the page, its scripts and the data they request.
 const skippedResources = new Set(['image', 'media', 'font', 'stylesheet']);
 const minReadableCharacters = 50;
+// Scripts are the same on every page of a site; a bounded cache saves
+// fetching them again for each render.
+const cachedResources = new Set(['script']);
+const scriptCacheEntries = 200;
+const scriptCacheBytes = 5_000_000;
+const scriptCache = new Map();
+
+function cacheScript(url, response, body) {
+  if (body.length > scriptCacheBytes / 10) return;
+  scriptCache.delete(url);
+  scriptCache.set(url, { status: response.status(), headers: response.headers(), body });
+  let bytes = 0;
+  for (const entry of scriptCache.values()) bytes += entry.body.length;
+  for (const [key, entry] of scriptCache) {
+    if (scriptCache.size <= scriptCacheEntries && bytes <= scriptCacheBytes) break;
+    scriptCache.delete(key);
+    bytes -= entry.body.length;
+  }
+}
 
 export function readableText($) {
   const body = ($('body').length ? $('body') : $.root()).clone();
@@ -22,10 +41,12 @@ export function isClientRenderedShell($) {
   return scripts.length > 0 && readableText($).length < minReadableCharacters;
 }
 
-// Every browser request passes the same scope, robots and per-site pacing
-// policy as Cheerio requests. Requests are fetched here without following
-// redirects, so each redirect target is checked BEFORE the browser goes there.
-// Blocked requests are aborted, never retried through another route.
+// Every browser request passes the same scope and robots policy as Cheerio
+// requests. Requests are fetched here without following redirects, so each
+// redirect target is checked BEFORE the browser goes there. Blocked requests
+// are aborted, never retried through another route. Like an ordinary browser,
+// only the page itself waits for the per-site pacing; its scripts and data
+// requests load straight after it.
 export function createRenderPolicy(client) {
   let blockedRequests = 0;
   const block = (route) => { blockedRequests += 1; return route.abort('blockedbyclient'); };
@@ -35,22 +56,38 @@ export function createRenderPolicy(client) {
       const request = route.request();
       if (!/^https?:/i.test(request.url())) return route.continue();
       if (skippedResources.has(request.resourceType())) return route.abort('blockedbyclient');
+      const cacheable = cachedResources.has(request.resourceType()) && request.method() === 'GET';
       let response;
       try {
         const signal = AbortSignal.timeout(30_000);
         const url = await client.allowed(request.url(), signal);
-        await client.throttle(signal, url);
+        const cached = cacheable && scriptCache.get(url.href);
+        if (cached) return route.fulfill(cached);
+        if (request.resourceType() === 'document') await client.throttle(signal, url);
         response = await route.fetch({ maxRedirects: 0, timeout: 30_000 });
         const location = response.headers().location;
         if (response.status() >= 300 && response.status() < 400 && location) {
           await client.allowed(new URL(location, url).href, signal);
         }
+        if (cacheable && response.status() === 200) cacheScript(url.href, response, await response.body());
       } catch {
         return block(route);
       }
       return route.fulfill({ response });
     },
   };
+}
+
+// Waits for the page's data requests to finish, or, on a page that keeps
+// polling or loading analytics, until readable text is on it and then a short
+// moment more, instead of the full network-idle timeout.
+export async function waitForContent(page, { timeoutMs = 15_000, settleMs = 2_000 } = {}) {
+  const idle = page.waitForLoadState('networkidle', { timeout: timeoutMs });
+  const content = page.waitForFunction((min) => (document.body?.innerText ?? '').replace(/\s+/gu, '').length >= min,
+    minReadableCharacters, { timeout: timeoutMs }).then(() => Promise.race([idle, new Promise((resolve) => setTimeout(resolve, settleMs))]));
+  await Promise.race([idle, content]).catch(() => {});
+  idle.catch(() => {});
+  content.catch(() => {});
 }
 
 // One browser per process at a time bounds memory on small hosts; like OCR,

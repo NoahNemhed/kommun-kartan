@@ -1,6 +1,7 @@
 import { ApiError } from '../../errors/ApiError.js';
 import { recordSourceId } from '../../config/crawlSources.js';
 import { jobIdPattern } from '../crawlStorage.js';
+import { fitList } from './limits.js';
 
 const finishedSourceStatuses = new Set(['completed', 'completed_with_errors', 'failed', 'blocked', 'empty', 'interrupted']);
 const listLimit = 500;
@@ -8,6 +9,9 @@ const sourcePageLimit = 200;
 // Firestore documents are limited to 1 MiB.
 const pdfTextBytes = 700_000;
 const resultTextBytes = 200_000;
+// Byte budgets for a source document's lists, about 850 kB together; very long
+// URLs (library catalogues, for example) can otherwise exceed the limit.
+const sourceListBytes = { sites: 150_000, errors: 200_000, blockedPdfs: 100_000, duplicatePdfs: 100_000, documents: 200_000, sourcePages: 100_000 };
 const jobArrays = ['errors', 'results', 'documents', 'pages', 'pdfs', 'blockedPdfs', 'duplicatePdfs', 'sites'];
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -44,14 +48,15 @@ function sourceWrites(job, progress) {
   return clone({
     id: progress.id,
     document: { ...progress, crawlId: job.id, sourceId: progress.id,
-      sites: (job.sites ?? []).filter(mine),
-      errors: errors.slice(-listLimit), errorCount: errors.length, errorCodes,
-      blockedPdfs: (job.blockedPdfs ?? []).filter(mine).slice(0, listLimit),
-      duplicatePdfs: (job.duplicatePdfs ?? []).filter(mine).slice(0, listLimit),
-      documents: (job.documents ?? []).filter(mine).slice(0, listLimit),
+      sites: fitList((job.sites ?? []).filter(mine), sourceListBytes.sites),
+      // The newest errors are kept.
+      errors: fitList(errors.slice(-listLimit).reverse(), sourceListBytes.errors).reverse(), errorCount: errors.length, errorCodes,
+      blockedPdfs: fitList((job.blockedPdfs ?? []).filter(mine).slice(0, listLimit), sourceListBytes.blockedPdfs),
+      duplicatePdfs: fitList((job.duplicatePdfs ?? []).filter(mine).slice(0, listLimit), sourceListBytes.duplicatePdfs),
+      documents: fitList((job.documents ?? []).filter(mine).slice(0, listLimit), sourceListBytes.documents),
       pageCount: pages.length,
-      sourcePages: pages.slice(0, sourcePageLimit).map(({ url, crawledAt, extractionMethod, municipalityId, municipalityCode, sourceId }) => (
-        { url, crawledAt, extractionMethod, municipalityId, municipalityCode, sourceId })),
+      sourcePages: fitList(pages.slice(0, sourcePageLimit).map(({ url, crawledAt, extractionMethod, municipalityId, municipalityCode, sourceId }) => (
+        { url, crawledAt, extractionMethod, municipalityId, municipalityCode, sourceId })), sourceListBytes.sourcePages),
     },
     results: (job.results ?? []).filter(mine).map((record) => storedRecord(record, resultTextBytes)),
     pdfs: (job.pdfs ?? []).filter(mine).map((record) => storedRecord(record, pdfTextBytes)),

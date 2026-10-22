@@ -166,3 +166,26 @@ test('an incremental crawl fetches every earlier match again, even when nothing 
   await crawl(base, { previousState, options: { incremental: false } });
   assert.ok(!requests.includes('/nyheter/ai-pilot'), 'a full crawl only follows what the site links to');
 });
+
+test('requests to a site start no more than requestsPerSecond, with that many in flight', { timeout: 30_000 }, async (t) => {
+  const pages = ['/a', '/b', '/c', '/d', '/e'];
+  const starts = [];
+  let inFlight = 0;
+  let peak = 0;
+  const slow = (body) => async () => {
+    starts.push(Date.now());
+    peak = Math.max(peak, ++inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    inFlight -= 1;
+    return body;
+  };
+  const routes = { '/sitemap.xml': { type: 'application/xml', body: '<urlset></urlset>' },
+    '/': `<main>${pages.map((page) => `<a href="${page}">${page}</a>`).join('')}</main>` };
+  for (const page of pages) routes[page] = slow('<main>Sida</main>');
+  const { base } = await site(t, routes);
+  await crawl(base, { options: { requestsPerSecond: 2 }, delaySecs: undefined });
+  const gaps = starts.slice(1).map((start, index) => start - starts[index]);
+  assert.equal(starts.length, pages.length);
+  assert.ok(gaps.every((gap) => gap >= 450), `gaps ${gaps}`);
+  assert.equal(peak, 2);
+});

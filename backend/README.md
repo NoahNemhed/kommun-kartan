@@ -323,9 +323,12 @@ Server-rendered pages, including server-rendered React/Next.js, never start a
 browser. Dataportal's embedded Next.js JSON is still read first.
 
 Every browser request goes through the same policy as other requests: municipal
-scope, robots rules and the one-request-per-second site pacing. Requests are
-fetched without following redirects, and each redirect target is checked before
-the browser follows it. Images, media, fonts and stylesheets are skipped.
+scope and robots rules. Like an ordinary browser, only the page itself waits for
+the site pacing; its scripts and data requests load straight after it, and
+same-site scripts are cached between renders. A render waits for the network to
+go quiet, or, on a page that keeps polling, until text appears plus two seconds
+(at most 15 seconds). Requests are fetched without following redirects, and each
+redirect target is checked before the browser follows it. Images, media, fonts and stylesheets are skipped.
 Scripts on other domains (for example a CDN) are blocked, so an app that depends
 on them may still render empty; it is then reported as `empty_source_content`.
 A render does not consume another HTML attempt from `--limit`. The archived
@@ -341,7 +344,9 @@ when explicitly selected from relevant pages. Only PDFs receive text extraction.
 
 ## Rate limits, scope and blocked files
 
-Requests start at most once per second **per site**. Bare/`www` aliases share a
+Requests start at most `requestsPerSecond` (default 2) times per second **per
+site**, with that many in flight. Two municipalities crawl at the same time
+(`maxConcurrentSources`). Bare/`www` aliases share a
 pacing budget; other subdomains have independent budgets. Longer robots.txt
 `Crawl-delay` and HTTP `Retry-After` values take precedence. There is no extra
 Crawlee delay or requests-per-minute setting that can stall the queue.
@@ -389,6 +394,8 @@ used by `scripts/crawl.js`) accepts these options, all optional:
 | `limit` / `maxPagesPerMunicipality` | `null` | HTML attempts only; `1`–`100000`, or no global cap |
 | `maxPagesPerSite` | `2000` | Small-site link-following cap, `1`–`2000` |
 | `maxConcurrentSites` | `4` | Parallel site crawlers, `1`–`16` |
+| `maxConcurrentSources` | `2` | Municipalities crawled at the same time, `1`–`4` |
+| `requestsPerSecond` | `2` | Request starts per site per second, `1`–`4` |
 | `maxDepth` | `10` | `0`–`10` |
 | `maxDocumentsPerMunicipality` | `1000` | Selected binary downloads, `0`–`10000` |
 | `maxPdfsPerAiPage` | `5` | Neutral PDFs per matching page, `0`–`5` |
