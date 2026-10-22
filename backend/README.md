@@ -240,7 +240,9 @@ npm run classify -- --missing                     # only municipalities not yet 
 
 1. **Sources.** Each municipality uses its newest crawl in which it finished
    (`completed` or `completed_with_errors`); a crawl where it failed or was
-   blocked is passed over. Incremental crawls fetch every earlier match again,
+   blocked is passed over. A crawl still running counts for the municipalities
+   it has already finished, so they can be classified before the whole crawl
+   is done. Incremental crawls fetch every earlier match again,
    so that one crawl holds all current material, and pages that are gone drop
    out. The same text under several URLs is kept once. Text is cleaned, contact
    details and personal identity numbers are redacted, and long texts are cut
@@ -473,8 +475,8 @@ The code does not automatically redact people from source material.
 
 Data is Git-ignored and survives local server restarts. A crawl whose process
 stopped keeps its partial results and is marked interrupted when the next crawl
-starts; it must be started again. Until then it stays `running`, and
-classification skips it. `npm run classify` and the API only read crawls, so
+starts; it must be started again. Until then it stays `running`; classification
+uses only the municipalities it finished. `npm run classify` and the API only read crawls, so
 they never touch a crawl running in another process. On Render, use
 [Firestore storage](#firestore-storage).
 

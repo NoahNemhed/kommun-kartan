@@ -162,13 +162,14 @@ test('the service classifies each municipality, links its sources, saves it and 
   t.after(() => rm(directory, { recursive: true, force: true }));
   const finished = (status) => [{ id: 'malmo', status }, { id: 'lund', status: 'completed' }];
   const crawls = {
+    running: [],
     'crawl-3': [],
     'crawl-2': [record('a', 'https://malmo.se/ai', policyText, { publishedAt: '2025-03-12T08:00:00Z' }),
       record('c', 'https://malmo.se/pilot.pdf', pilotText, { type: 'pdf', title: 'Pilotrapport' })],
     'crawl-1': [record('z', 'https://malmo.se/borttagen', `${pilotText} Gammal sida som inte finns kvar.`)],
   };
   const crawlService = {
-    async list() { return [{ id: 'running', status: 'running', municipalities: finished('completed') },
+    async list() { return [{ id: 'running', status: 'running', municipalities: finished('running') },
       { id: 'crawl-3', status: 'completed_with_errors', municipalities: finished('blocked') },
       { id: 'crawl-2', status: 'completed', municipalities: finished('completed') },
       { id: 'crawl-1', status: 'completed', municipalities: finished('completed') }]; },
@@ -193,11 +194,12 @@ test('the service classifies each municipality, links its sources, saves it and 
 
   const malmo = await service.get('malmo');
   assert.equal(malmo.totalScore, 30);
-  assert.equal(malmo.crawlId, 'crawl-2', 'the newest crawl where Malmö finished; crawl-3 was blocked');
+  assert.equal(malmo.crawlId, 'crawl-2', 'the newest crawl where Malmö finished; it is still running in one and was blocked in crawl-3');
   assert.deepEqual(malmo.sources.map(({ id, crawlId, criterionIds }) => [id, crawlId, criterionIds]), [['a', 'crawl-2', ['01']], ['c', 'crawl-2', ['03']]]);
   assert.ok(!prompts[0].includes('borttagen'), 'older crawls are not used');
   assert.equal(malmo.model, 'fake-gemini');
   assert.equal((await service.get('lund')).totalScore, 0);
+  assert.equal((await service.get('lund')).crawlId, 'running', 'a running crawl counts for municipalities it has finished');
   await assert.rejects(service.classify({ municipalityIds: ['stockholm'] }), { status: 400 });
 
   const { version, municipalities: forApp } = await service.forApp();
