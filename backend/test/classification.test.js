@@ -173,8 +173,9 @@ test('the service classifies each municipality, links its sources, saves it and 
       { id: 'crawl-3', status: 'completed_with_errors', municipalities: finished('blocked') },
       { id: 'crawl-2', status: 'completed', municipalities: finished('completed') },
       { id: 'crawl-1', status: 'completed', municipalities: finished('completed') }]; },
-    async results(id) { return { results: crawls[id] }; },
+    async results(id, { municipalityIds } = {}) { requested.push([id, municipalityIds]); return { results: crawls[id] }; },
   };
+  const requested = [];
   const prompts = [];
   const gemini = { model: 'fake-gemini', async generateJson(prompt) {
     prompts.push(prompt);
@@ -188,6 +189,8 @@ test('the service classifies each municipality, links its sources, saves it and 
   assert.equal(job.status, 'completed');
   assert.deepEqual(job.municipalities.map(({ id, status }) => [id, status]), [['malmo', 'classified'], ['lund', 'no_sources']]);
   assert.deepEqual(job.models, ['fake-gemini'], 'only models that answered are listed');
+  assert.deepEqual(requested.map(([id]) => id), [...new Set(requested.map(([id]) => id))], 'each crawl is read once');
+  assert.ok(requested.every(([, ids]) => ids.length && ids.every((id) => ['malmo', 'lund'].includes(id))), 'only the classified municipalities are asked for');
   assert.deepEqual([job.municipalities[0].sourcesReviewed, job.municipalities[0].sourcesCited], [2, 2]);
   assert.equal(prompts.length, 1, 'a municipality without sources is not sent to Gemini');
   assert.ok(prompts[0].includes('Malmö kommun (kommunkod 1280)'));

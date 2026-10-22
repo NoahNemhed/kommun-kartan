@@ -325,7 +325,17 @@ export async function createCrawlService({
       const job = await readJob(id, { records: false });
       return crawlSummary(job, job === activeJob ? releasedFor(id) : undefined);
     },
-    async results(id) {
+    // With `municipalityIds`, storage that can query reads only those results.
+    async results(id, { municipalityIds } = {}) {
+      if (municipalityIds && crawlModel.findResults) {
+        const wanted = new Set(municipalityIds);
+        if (activeJob?.id !== id) return { id, ...await crawlModel.findResults(id, municipalityIds) };
+        // Unreleased sources are in memory only; released ones are in storage.
+        const { ids } = releasedFor(id);
+        const stored = municipalityIds.filter((entry) => ids.has(entry));
+        return { id, status: activeJob.status, results: [...(stored.length ? (await crawlModel.findResults(id, stored)).results : []),
+          ...activeJob.results.filter(({ municipalityId }) => wanted.has(municipalityId))] };
+      }
       const job = await readJob(id);
       return { id: job.id, status: job.status, results: job.results };
     },
