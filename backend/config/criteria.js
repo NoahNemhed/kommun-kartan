@@ -13,8 +13,8 @@ export const criteria = [
     keywords: ['AI-policy', 'policy för AI', 'riktlinjer för AI', 'AI-riktlinjer', 'riktlinje för AI', 'riktlinjer för generativ AI',
       'användning av AI', 'användning av generativ AI', 'artificiell intelligens', 'ChatGPT', 'Copilot', 'AI-verktyg'],
     rubric: [
-      [15, 'En AI-policy eller riktlinje är antagen eller fastställd av nämnd, styrelse eller förvaltningsledning.'],
-      [8, 'Riktlinjer eller vägledning för AI används eller finns som förslag, men beslut saknas eller är oklart.'],
+      [15, 'En AI-policy eller riktlinje som gäller hela kommunens verksamhet är antagen eller fastställd av fullmäktige, kommunstyrelse eller kommunledning.'],
+      [8, 'Riktlinjer som bara gäller en förvaltning eller verksamhet (till exempel skolan), eller kommunövergripande riktlinjer som är förslag eller saknar tydligt beslut.'],
       [3, 'Kommunen anger att en policy eller riktlinje ska tas fram.'],
       [0, 'Inget underlag.'],
     ],
@@ -41,7 +41,7 @@ export const criteria = [
     keywords: ['pilot', 'pilotprojekt', 'AI-projekt', 'testar AI', 'införande', 'Copilot', 'automatisering', 'maskininlärning',
       'språkmodell', 'AI-verktyg', 'AI-lösning', 'AI-sensor', 'AI-stöd'],
     rubric: [
-      [25, 'Flera piloter eller införda AI-lösningar i kommunens egen verksamhet, med beskrivet syfte eller resultat.'],
+      [25, 'Minst två skilda piloter eller införda AI-lösningar i kommunens kärnverksamhet (till exempel skola, omsorg, handläggning eller administration), med beskrivet syfte eller resultat.'],
       [15, 'En konkret pilot eller införd AI-lösning i kommunens egen verksamhet.'],
       [6, 'Planerade piloter, förstudier eller deltagande i andras projekt.'],
       [0, 'Inget underlag.'],

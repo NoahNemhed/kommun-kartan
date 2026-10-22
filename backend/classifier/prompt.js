@@ -2,7 +2,7 @@ import { criteria, maximumScore } from '../config/criteria.js';
 import { namePlaceholder } from './privacy.js';
 
 // Bump when the prompt or rubric changes, so stored scores show which version made them.
-export const promptVersion = '1';
+export const promptVersion = '2';
 
 export const responseSchema = {
   type: 'object',
@@ -62,8 +62,10 @@ REGLER
 5. Bedöm kommunen som organisation. Namnge, citera eller bedöm aldrig enskilda personer. Om ett citat innehåller ett personnamn, ersätt namnet med ${namePlaceholder}.
 6. Räkna bara AI som kommunen själv använder, beslutar om eller erbjuder. Allmänna nyheter, evenemang om AI, kurser för invånare eller andra organisationers projekt ger högst den lägsta nivån.
 7. Jobbannonser visar en planerad roll, inte att arbetet redan pågår.
-8. Svara med alla fem kriterier, även de som får 0 poäng (då med en tom evidenslista och en kort motivering).
-9. Skriv motiveringar och sammanfattning på svenska.
+8. AI-genererade bilder eller texter i kommunikation och annonser, kurser, föreläsningar och program om AI (även för företag eller ledare i kommunen) är inte piloter, AI-lösningar eller strategi.
+9. Ge full poäng bara när underlaget tydligt uppfyller hela den högsta nivån. Är du osäker, välj den lägre nivån.
+10. Svara med alla fem kriterier, även de som får 0 poäng (då med en tom evidenslista och en kort motivering).
+11. Skriv motiveringar och sammanfattning på svenska.
 
 KÄLLOR
 ${sourceText}`;
