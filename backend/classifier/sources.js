@@ -9,6 +9,11 @@ const termPattern = (terms) => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${terms.map(es
 const criterionPatterns = criteria.map(({ id, keywords }) => ({ id, pattern: termPattern(keywords) }));
 const allTerms = termPattern([...new Set([...defaultKeywords, ...criteria.flatMap(({ keywords }) => keywords)])]);
 const minimumCharacters = 50;
+// Links are blanked out before terms are counted, so "api" in a host name
+// (api.axiell.com in a library catalogue) is not taken for an open-data API.
+// Same length, so positions still point into the original text.
+const linkPattern = /\b(?:https?:\/\/|www\.)\S+/giu;
+const withoutLinks = (text) => text.replace(linkPattern, (link) => ' '.repeat(link.length));
 
 // Groups crawl results by municipality. The same URL, or the same text under
 // several URLs (UI query parameters, encodings), is kept once: the first seen.
@@ -34,7 +39,7 @@ export function collectRecords(crawls) {
 export function excerpt(text, limit) {
   if (text.length <= limit) return text;
   const windows = [];
-  for (const { index } of text.matchAll(allTerms)) {
+  for (const { index } of withoutLinks(text).matchAll(allTerms)) {
     const start = Math.max(0, index - 600);
     const end = Math.min(text.length, index + 900);
     const last = windows.at(-1);
@@ -51,7 +56,8 @@ export function excerpt(text, limit) {
 export function selectSources(records, limits = classificationLimits) {
   const candidates = records.map((record) => {
     const text = redactPersonalData(record.text);
-    const hits = Object.fromEntries(criterionPatterns.map(({ id, pattern }) => [id, [...text.matchAll(pattern)].length]));
+    const searchable = withoutLinks(text);
+    const hits = Object.fromEntries(criterionPatterns.map(({ id, pattern }) => [id, [...searchable.matchAll(pattern)].length]));
     const relevance = Object.values(hits).reduce((sum, count) => sum + Math.min(count, 5), 0) + Math.min(record.score ?? 0, 10);
     const limit = record.type === 'pdf' ? limits.maxCharactersPerPdf : limits.maxCharactersPerPage;
     return { record, text, hits, relevance, excerpt: excerpt(text, limit) };

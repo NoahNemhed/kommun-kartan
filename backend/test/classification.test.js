@@ -8,7 +8,7 @@ import { buildPrompt, responseSchema } from '../classifier/prompt.js';
 import { redactPersonalData } from '../classifier/privacy.js';
 import { collectRecords, excerpt, selectSources } from '../classifier/sources.js';
 import { quoteInSource, validateClassification } from '../classifier/validate.js';
-import { criteria, maximumScore } from '../config/criteria.js';
+import { classificationLimits, criteria, maximumScore } from '../config/criteria.js';
 import { summarizePdf } from '../crawler/pdf.js';
 import { cleanText } from '../crawler/text.js';
 import { createClassificationService } from '../services/classificationService.js';
@@ -62,6 +62,15 @@ test('sources are numbered, ranked per criterion and cut to passages within the 
   assert.ok(prompt.includes('enskilda personer'));
   assert.deepEqual(responseSchema.properties.criteria.items.properties.id.enum, ['01', '02', '03', '04', '05']);
   assert.equal(maximumScore, 100);
+});
+
+test('terms inside links do not count, so catalogue URLs do not take a criterion slot', () => {
+  const catalogue = `Bok Air. Omslag: https://api.axiell.com/assets/api/assets/6943f4bb ${'Lägg på minneslista. '.repeat(10)}`;
+  const filler = 'Information om parkering och avfall. '.repeat(10);
+  const sources = selectSources([record('a', 'https://malmo.se/a', policyText), record('f', 'https://malmo.se/f', filler),
+    record('lib', 'https://bibliotek.malmo.se/results', catalogue)], { ...classificationLimits, maxSources: 2 });
+  assert.deepEqual(sources.map(({ id }) => id), ['a', 'f']);
+  assert.ok(excerpt(`${'x '.repeat(3000)}https://api.example.se/öppna-data ${'y '.repeat(3000)}`, 100).startsWith('x x'), 'no excerpt window opens at a link');
 });
 
 test('no score exists without a verified source quote', () => {
