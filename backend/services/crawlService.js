@@ -20,6 +20,8 @@ import { externalSources as configuredExternalSources, recordSourceId, sourceKey
 
 const hashKeywords = (keywords) => createHash('sha256').update(JSON.stringify([...keywords].sort())).digest('hex');
 const completedStatuses = new Set(['completed', 'completed_with_errors']);
+// The large per-source records; sites, documents and errors stay in memory.
+const releasedKeys = ['results', 'pages', 'pdfs'];
 
 function sourceProgress(source) {
   return {
@@ -47,12 +49,33 @@ export async function createCrawlService({
   const documentModel = firestore ? createMetadataDocumentModel() : createDocumentModel({ dataDirectory });
   const stateModel = firestore ? createFirestoreCrawlStateModel({ db: firestore })
     : createCrawlStateModel({ directory: path.join(dataDirectory, '.state') });
-  const save = (job) => crawlModel.save(job);
+  // Sources whose records were saved and dropped from the running job, per
+  // job ID, with how many results and PDFs they had.
+  const releasedSources = new Map();
+  const releasedFor = (id) => releasedSources.get(id) ?? { ids: new Set(), results: 0, pdfs: 0 };
+  const save = (job) => crawlModel.save(job, releasedFor(job.id));
   let activeJob = null;
 
+  // A long crawl cannot keep every page and result in memory: once a source
+  // has finished and its records are saved, they are dropped from the job.
+  function release(job, sourceId) {
+    const released = releasedFor(job.id);
+    const mine = (record) => recordSourceId(record) === sourceId;
+    released.results += job.results.filter(mine).length;
+    released.pdfs += job.pdfs.filter(mine).length;
+    for (const key of releasedKeys) job[key] = job[key].filter((record) => !mine(record));
+    released.ids.add(sourceId);
+    releasedSources.set(job.id, released);
+  }
+
+  // The running job is read from memory; records of released sources come from storage.
   async function readJob(id, options) {
-    if (activeJob?.id === id) return activeJob;
-    return crawlModel.findById(id, options);
+    if (activeJob?.id !== id) return crawlModel.findById(id, options);
+    const { ids } = releasedFor(id);
+    if (!ids.size || options?.records === false) return activeJob;
+    const stored = await crawlModel.findById(id, options);
+    const released = (key) => (stored[key] ?? []).filter((record) => ids.has(recordSourceId(record)));
+    return { ...activeJob, ...Object.fromEntries(releasedKeys.map((key) => [key, [...released(key), ...activeJob[key]]])) };
   }
 
   // Saved results survive a restart. A job left `running` by a crawl process
@@ -198,6 +221,7 @@ export async function createCrawlService({
           catch (error) { console.error(`Unable to save crawl state for ${source.id}:`, error); }
         }
         await save(job);
+        release(job, source.id);
       }
       finalStatus = job.failedPages ? 'completed_with_errors' : 'completed';
     } catch (error) {
@@ -265,8 +289,9 @@ export async function createCrawlService({
     },
     async list() {
       if (crawlModel.listSummaries) {
-        const summaries = (await crawlModel.listSummaries()).map((job) => (job.id === activeJob?.id ? activeJob : job));
-        return summaries.map(crawlSummary).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+        const summaries = (await crawlModel.listSummaries()).map((job) => (job.id === activeJob?.id
+          ? crawlSummary(activeJob, releasedFor(job.id)) : crawlSummary(job)));
+        return summaries.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
       }
       const jobs = [];
       for (const id of await crawlModel.listIds()) {
@@ -275,7 +300,8 @@ export async function createCrawlService({
       return jobs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
     },
     async get(id) {
-      return crawlSummary(await readJob(id, { records: false }));
+      const job = await readJob(id, { records: false });
+      return crawlSummary(job, job === activeJob ? releasedFor(id) : undefined);
     },
     async results(id) {
       const job = await readJob(id);

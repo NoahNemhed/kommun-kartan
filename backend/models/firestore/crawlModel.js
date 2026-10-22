@@ -25,11 +25,14 @@ function storedRecord({ pages, ...record }, maxBytes) {
   return { ...record, text, ...(truncated ? { textTruncated: true } : {}) };
 }
 
-function jobDocument(job) {
+// `released` counts records of finished sources that the service has dropped
+// from memory; they were written with their source and count in the totals.
+function jobDocument(job, released) {
   const document = Object.fromEntries(Object.entries(job).filter(([key]) => !jobArrays.includes(key)));
   return clone({ ...document, storage: 'firestore',
     errors: (job.errors ?? []).filter((entry) => !recordSourceId(entry)).slice(-listLimit),
-    resultCount: job.results?.length ?? 0, documentCount: job.documents?.length ?? 0, pdfCount: job.pdfs?.length ?? 0 });
+    resultCount: (job.results?.length ?? 0) + (released?.results ?? 0), documentCount: job.documents?.length ?? 0,
+    pdfCount: (job.pdfs?.length ?? 0) + (released?.pdfs ?? 0) });
 }
 
 function sourceWrites(job, progress) {
@@ -86,7 +89,7 @@ export function createFirestoreCrawlModel({ db, flushIntervalMs = 10_000 }) {
   }
 
   return {
-    save(job) {
+    save(job, released) {
       if (!jobIdPattern.test(job.id)) return Promise.reject(new ApiError(400, 'Invalid crawl ID.'));
       const state = stateFor(job.id);
       const finished = job.status !== 'running';
@@ -96,7 +99,7 @@ export function createFirestoreCrawlModel({ db, flushIntervalMs = 10_000 }) {
       const now = Date.now();
       if (!finished && !due.length && key === state.key && now - state.lastWrite < flushIntervalMs) return Promise.resolve();
       // Snapshot synchronously; the service keeps mutating the live job.
-      const jobDoc = jobDocument(job);
+      const jobDoc = jobDocument(job, released);
       const sources = due.map((entry) => sourceWrites(job, entry));
       for (const { id } of due) state.flushed.add(id);
       Object.assign(state, { key, lastWrite: now });
