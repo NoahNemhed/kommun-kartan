@@ -9,6 +9,18 @@ import { isMunicipalHost } from './scope.js';
 const hostKey = (value) => new URL(value).host.replace(/^www\./, '');
 
 export const botName = 'KommunKartanBot';
+
+// Use this instead of AbortSignal.timeout. Its timer captures the async
+// context it was created in (on Node 24, a crawler request with its parsed
+// page) and is held until the signal is collected, but that context also
+// references the signal, so neither is ever freed and every page leaks.
+// This timer is released when it fires or is cleared.
+export function timeoutSignal(ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms);
+  timer.unref?.();
+  return { signal: controller.signal, clear: () => clearTimeout(timer) };
+}
 export class CrawlPolicyError extends NonRetryableError {
   constructor(code, message, details = {}) { super(message); this.code = code; Object.assign(this, details); }
 }
@@ -100,16 +112,17 @@ export class MunicipalHttpClient {
     throw new CrawlPolicyError('robots_unavailable', `Too many robots.txt redirects at ${origin}.`);
   }
 
-  async getRobots(value, signal = AbortSignal.timeout(30_000)) {
+  async getRobots(value, signal) {
     const url = this.checkScope(value);
-    if (!this.robots.has(url.origin)) this.robots.set(url.origin, this.loadRobots(url.origin, signal));
+    const timeout = signal ? null : timeoutSignal(30_000);
+    if (!this.robots.has(url.origin)) this.robots.set(url.origin, this.loadRobots(url.origin, signal ?? timeout.signal));
     let rules;
     try { rules = await this.robots.get(url.origin); }
     catch (error) {
       throw new CrawlPolicyError('robots_unavailable', `Cannot verify robots.txt: ${error.message}`, {
         statusCode: error.statusCode, retryAfter: error.retryAfter,
       });
-    }
+    } finally { timeout?.clear(); }
     return rules;
   }
 
@@ -120,8 +133,16 @@ export class MunicipalHttpClient {
     return url;
   }
 
+  // The timeout also covers reading the body; it is cleared once the body has
+  // been read or the request fails.
   async stream(request, onRedirect) {
-    const signal = AbortSignal.any([AbortSignal.timeout(30_000), ...(request.signal ? [request.signal] : [])]);
+    const timeout = timeoutSignal(30_000);
+    try { return await this.fetchResponse(request, onRedirect, timeout); }
+    catch (error) { timeout.clear(); throw error; }
+  }
+
+  async fetchResponse(request, onRedirect, timeout) {
+    const signal = AbortSignal.any([timeout.signal, ...(request.signal ? [request.signal] : [])]);
     let url = await this.allowed(request.url, signal);
     const redirectUrls = [];
     for (let redirects = 0; redirects <= 5; redirects += 1) {
@@ -166,11 +187,13 @@ export class MunicipalHttpClient {
       }
       const stream = Readable.from((async function* () {
         let size = 0;
-        for await (const chunk of response.body ?? []) {
-          size += chunk.length;
-          if (size > maxDocumentBytes) throw new CrawlPolicyError('too_large', 'Response exceeds 20 MiB.');
-          yield Buffer.from(chunk);
-        }
+        try {
+          for await (const chunk of response.body ?? []) {
+            size += chunk.length;
+            if (size > maxDocumentBytes) throw new CrawlPolicyError('too_large', 'Response exceeds 20 MiB.');
+            yield Buffer.from(chunk);
+          }
+        } finally { timeout.clear(); }
       })());
       return { stream, request, redirectUrls, url: url.href, headers, statusCode: response.status,
         statusMessage: response.statusText, trailers: {}, complete: true };

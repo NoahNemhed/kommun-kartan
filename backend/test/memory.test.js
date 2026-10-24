@@ -64,3 +64,43 @@ test('a crawl runs two sources at a time', async (t) => {
   assert.equal(finished.currentSource, null);
   assert.ok(finished.municipalities.every(({ status }) => status === 'completed'));
 });
+
+test('crawled pages are freed: memory does not grow with every page', { timeout: 60_000 }, async (t) => {
+  const { createServer } = await import('node:http');
+  const { once } = await import('node:events');
+  const { setFlagsFromString } = await import('node:v8');
+  const { runInNewContext } = await import('node:vm');
+  const { crawlMunicipality } = await import('../crawler/crawl.js');
+  setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc');
+  const count = 200;
+  const filler = 'Kommunen informerar om parkering, avfall och skola. '.repeat(4000);
+  const server = createServer((req, res) => {
+    if (req.url === '/robots.txt') return res.end('');
+    if (req.url === '/sitemap.xml') {
+      res.setHeader('content-type', 'application/xml');
+      return res.end(`<urlset>${Array.from({ length: count }, (_value, index) => `<url><loc>http://127.0.0.1:${server.address().port}/sida-${index}</loc></url>`).join('')}</urlset>`);
+    }
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    return res.end(`<html><head><title>Sida</title></head><body><main><p>${filler}</p><a href="/sida-1">Länk</a></main></body></html>`);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  let pages = 0;
+  const crawl = () => crawlMunicipality({ municipality: { id: 'minne', allowedHosts: ['127.0.0.1'], startUrls: [`http://127.0.0.1:${server.address().port}/`] },
+    options: { maxPagesPerSite: 2000, maxDepth: 2, maxDocumentsPerMunicipality: 0, keywords: ['AI'], ocr: false, render: false },
+    delaySecs: 0, async onPage() { pages += 1; }, async onError() {}, async onSkipped() {} });
+  // Two crawls warm up Crawlee and its caches; only the third is measured.
+  await crawl();
+  await crawl();
+  gc();
+  const before = process.memoryUsage().heapUsed;
+  pages = 0;
+  await crawl();
+  gc();
+  const grownMb = (process.memoryUsage().heapUsed - before) / 1e6;
+  assert.ok(pages >= count);
+  // Each page is about 200 kB; when parsed pages were kept, this grew by over 40 MB.
+  assert.ok(grownMb < 15, `heap grew by ${grownMb.toFixed(0)} MB over ${pages} pages`);
+});
