@@ -1,5 +1,5 @@
 import './browsers.js';
-import { botName } from './http-client.js';
+import { botName, timeoutSignal } from './http-client.js';
 
 // Rendering only needs the DOM text and links. Skipping these resource types
 // keeps a browser render to the page, its scripts and the data they request.
@@ -58,8 +58,9 @@ export function createRenderPolicy(client) {
       if (skippedResources.has(request.resourceType())) return route.abort('blockedbyclient');
       const cacheable = cachedResources.has(request.resourceType()) && request.method() === 'GET';
       let response;
+      const timeout = timeoutSignal(30_000);
       try {
-        const signal = AbortSignal.timeout(30_000);
+        const { signal } = timeout;
         const url = await client.allowed(request.url(), signal);
         const cached = cacheable && scriptCache.get(url.href);
         if (cached) return route.fulfill(cached);
@@ -72,7 +73,7 @@ export function createRenderPolicy(client) {
         if (cacheable && response.status() === 200) cacheScript(url.href, response, await response.body());
       } catch {
         return block(route);
-      }
+      } finally { timeout.clear(); }
       return route.fulfill({ response });
     },
   };
