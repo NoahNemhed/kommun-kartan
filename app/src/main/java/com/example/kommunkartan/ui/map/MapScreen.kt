@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -48,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +57,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.kommunkartan.domain.model.MaturityLevel
+import com.example.kommunkartan.domain.model.CriterionAssessment
+import com.example.kommunkartan.domain.model.MunicipalityAnalysis
+import com.example.kommunkartan.domain.model.MunicipalityScore
+import com.example.kommunkartan.domain.model.aiCriteria
 import com.example.kommunkartan.ui.theme.Accent
 import com.example.kommunkartan.ui.theme.Bad
 import com.example.kommunkartan.ui.theme.ComponentSize
@@ -186,9 +192,18 @@ private fun MapContent(
             item {
                 MapCard(
                     uiState = uiState,
-                    onMunicipalitySelected = onMunicipalitySelected,
-                    onMunicipalityDetails = onMunicipalityDetails
+                    onMunicipalitySelected = onMunicipalitySelected
                 )
+            }
+            uiState.selectedMunicipality?.let { municipality ->
+                item {
+                    SelectedMunicipalityPanel(
+                        municipality = municipality,
+                        municipalities = uiState.municipalityScores,
+                        assessment = uiState.assessments?.get(municipality.municipalityCode.value),
+                        onOpenAnalysis = { onMunicipalityDetails(municipality.municipalityCode.value) }
+                    )
+                }
             }
             item { Spacer(Modifier.height(Spacing.XLarge)) }
         }
@@ -342,10 +357,8 @@ private fun StatCard(
 @Composable
 private fun MapCard(
     uiState: MapUiState,
-    onMunicipalitySelected: (String) -> Unit,
-    onMunicipalityDetails: (String) -> Unit
+    onMunicipalitySelected: (String) -> Unit
 ) {
-    val selectedMunicipality = uiState.selectedMunicipality
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -386,20 +399,114 @@ private fun MapCard(
                     onMunicipalitySelected = onMunicipalitySelected
                 )
             }
-            Text(
-                text = selectedMunicipality?.let {
-                    "Vald kommun: ${it.municipalityName} · ${it.readinessIndex.totalScore}/100 · ${it.readinessIndex.maturityLevel.label}"
+            MapLegend()
+        }
+    }
+}
+
+/** The mobile counterpart to the web mock-up's detail card beside the map. */
+@Composable
+private fun SelectedMunicipalityPanel(
+    municipality: MunicipalityScore,
+    municipalities: List<MunicipalityScore>,
+    assessment: CriterionAssessment?,
+    onOpenAnalysis: () -> Unit
+) {
+    val analysis = remember(municipality, municipalities, assessment) {
+        MunicipalityAnalysis(municipality, municipalities, assessment)
+    }
+    val score = municipality.readinessIndex.totalScore
+    val scoreColor = indexColorFor(score)
+
+    Card(
+        modifier = Modifier.testTag("selected-municipality-panel"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(CornerRadius.Card)
+    ) {
+        Column(
+            modifier = Modifier.padding(Spacing.Large),
+            verticalArrangement = Arrangement.spacedBy(Spacing.Medium)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.XSmall)) {
+                    Text(municipality.municipalityName, style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        text = "Nivå ${analysis.levelNumber}: ${municipality.readinessIndex.maturityLevel.label}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scoreColor,
+                        modifier = Modifier
+                            .border(1.dp, scoreColor, androidx.compose.foundation.shape.RoundedCornerShape(CornerRadius.Small))
+                            .padding(horizontal = Spacing.Small, vertical = Spacing.XSmall)
+                    )
+                    Text(
+                        text = "Rang ${analysis.rank} av ${municipalities.size} · kod ${municipality.municipalityCode.value}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                    ?: "Tryck på en kommun för att välja den.",
-                style = MaterialTheme.typography.bodySmall,
+                Spacer(Modifier.width(Spacing.Medium))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(score.toString(), style = MaterialTheme.typography.displayMedium, color = scoreColor)
+                    Text("av 100", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            if (assessment == null) {
+                Text(
+                    text = "Kriterieresultat saknas för ${municipality.municipalityName}.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                aiCriteria.forEach { criterion ->
+                    val points = assessment.points[criterion.number]
+                    CriterionScoreRow(
+                        title = criterion.title,
+                        points = points,
+                        maximum = criterion.maximumPoints,
+                        color = scoreColor
+                    )
+                }
+            }
+
+            OutlinedButton(onClick = onOpenAnalysis, modifier = Modifier.fillMaxWidth()) {
+                Text("Öppna kommunanalys")
+            }
+        }
+    }
+}
+
+@Composable
+private fun CriterionScoreRow(title: String, points: Int?, maximum: Int, color: Color) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.XSmall)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.width(Spacing.Medium))
+            Text(
+                text = points?.let { "$it/$maximum" } ?: "Saknas",
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            MapLegend()
-            selectedMunicipality?.let { municipality ->
-                OutlinedButton(
-                    onClick = { onMunicipalityDetails(municipality.municipalityCode.value) },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Visa kommunanalys – ${municipality.municipalityName}") }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(CornerRadius.Pill))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            points?.let {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(it.toFloat() / maximum)
+                        .fillMaxHeight()
+                        .background(color)
+                )
             }
         }
     }
