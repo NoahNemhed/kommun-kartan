@@ -142,8 +142,14 @@ private fun AnnotatedString.Builder.appendCriteria(criteria: List<AiCriterion>) 
     }
 }
 
+/** [evidence] is null when the backend sends none; the criteria are then shown without it. */
 @Composable
-internal fun AnalysisCriteria(analysis: MunicipalityAnalysis) {
+internal fun AnalysisCriteria(
+    analysis: MunicipalityAnalysis,
+    evidence: Map<String, CriterionEvidence>? = null,
+    findSource: (String) -> MunicipalSource? = { null },
+    onOpenSource: (String) -> Unit = {}
+) {
     val largeText = LocalDensity.current.fontScale > 1.3f
     AnalysisCard {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -186,6 +192,7 @@ internal fun AnalysisCriteria(analysis: MunicipalityAnalysis) {
             }
             Spacer(Modifier.height(8.dp))
             AnalysisMutedText(criterion.description)
+            evidence?.get(criterion.number)?.let { CriterionEvidenceSection(criterion, it, findSource, onOpenSource) }
         }
     }
 }

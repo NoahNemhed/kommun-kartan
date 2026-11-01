@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.example.kommunkartan.data.MunicipalSourceRepository
 import com.example.kommunkartan.domain.model.CriterionAssessment
+import com.example.kommunkartan.domain.model.CriterionEvidence
 import com.example.kommunkartan.domain.model.MunicipalityProfile
 import com.example.kommunkartan.domain.model.MunicipalityScore
 import com.example.kommunkartan.ui.sources.SourceFlowScreen
@@ -31,17 +32,21 @@ import com.example.kommunkartan.ui.theme.Spacing
  * Navigation stays inside the tab and keeps only the stable municipality code.
  *
  * Null [assessments] or [sourceRepository] means that data has not been loaded.
+ * [unscored] lists the municipalities without a score by code, with their names.
  */
 @Composable
 fun MunicipalitiesTab(
     municipalities: List<MunicipalityScore>,
     innerPadding: PaddingValues = PaddingValues(),
     assessments: Map<String, CriterionAssessment>? = null,
-    sourceRepository: MunicipalSourceRepository? = null
+    sourceRepository: MunicipalSourceRepository? = null,
+    evidence: Map<String, Map<String, CriterionEvidence>> = emptyMap(),
+    unscored: Map<String, String> = emptyMap()
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var selectedCode by rememberSaveable { mutableStateOf<String?>(null) }
     var showingSources by rememberSaveable(selectedCode) { mutableStateOf(false) }
+    var openSourceId by rememberSaveable(selectedCode) { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val profileState = rememberSaveable(selectedCode, saver = LazyListState.Saver) { LazyListState() }
     val selected = selectedCode?.let { code -> municipalities.firstOrNull { it.municipalityCode.value == code } }
@@ -53,14 +58,19 @@ fun MunicipalitiesTab(
             onQueryChange = { query = it },
             onMunicipalitySelected = { selectedCode = it },
             innerPadding = innerPadding,
-            listState = listState
+            listState = listState,
+            unscored = unscored
         )
         selected == null -> MunicipalityNotFound(innerPadding, onBack = { selectedCode = null })
         showingSources && sourceRepository != null -> SourceFlowScreen(
             municipality = selected,
             repository = sourceRepository,
+            initialSourceId = openSourceId,
             innerPadding = innerPadding,
-            onExit = { showingSources = false },
+            onExit = {
+                showingSources = false
+                openSourceId = null
+            },
             exitLabel = "Till ${selected.municipalityName}"
         )
         else -> MunicipalityProfileScreen(
@@ -68,12 +78,18 @@ fun MunicipalitiesTab(
                 municipality = selected,
                 municipalities = municipalities,
                 assessments = assessments,
-                sourceCount = sourceRepository?.forMunicipality(selected.municipalityCode)?.size
+                sourceCount = sourceRepository?.forMunicipality(selected.municipalityCode)?.size,
+                evidence = evidence
             ),
             onShowSources = { showingSources = true },
             onBack = { selectedCode = null },
             innerPadding = innerPadding,
-            listState = profileState
+            listState = profileState,
+            findSource = { id -> sourceRepository?.find(selected.municipalityCode, id) },
+            onOpenSource = { id ->
+                openSourceId = id
+                showingSources = true
+            }
         )
     }
 }

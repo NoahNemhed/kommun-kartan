@@ -210,6 +210,12 @@ test('the service classifies each municipality, links its sources, saves it and 
   assert.deepEqual(forApp.map(({ municipalityCode, municipalityName, totalScore }) => [municipalityCode, municipalityName, totalScore]), [['1281', 'Lund', 0], ['1280', 'Malmö', 30]]);
   const malmoForApp = forApp[1];
   assert.deepEqual(malmoForApp.points, { '01': 15, '02': 0, '03': 15, '04': 0, '05': 0 });
+  assert.deepEqual(malmoForApp.criteria['01'], { rationale: 'Riktlinjer antagna av kommunstyrelsen.',
+    quotes: [{ sourceId: '1280-a', quote: 'Kommunstyrelsen antog den 12 mars 2025 riktlinjer' }] });
+  assert.deepEqual(Object.keys(malmoForApp.criteria), ['01', '02', '03', '04', '05'], 'every criterion is listed');
+  assert.deepEqual(malmoForApp.criteria['02'].quotes, [], 'a criterion without evidence has no quotes');
+  assert.ok(malmoForApp.criteria['03'].quotes.every(({ sourceId }) => malmoForApp.sources.some(({ id }) => id === sourceId)),
+    'quotes point at the cited sources by their app IDs');
   assert.deepEqual(malmoForApp.sources[0], { id: '1280-a', title: 'a', type: 'Webbsida', publicationDate: '2025-03-12',
     url: 'https://malmo.se/ai', criterionIds: ['01'], evidence: 'Kommunal AI-policy: Riktlinjer antagna av kommunstyrelsen.',
     snippet: 'Kommunstyrelsen antog den 12 mars 2025 riktlinjer' });

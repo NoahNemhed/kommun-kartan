@@ -3,8 +3,9 @@ import { criteria } from '../config/criteria.js';
 const isoDate = (value) => (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : null);
 
 // The Android app's format (GET /api/app/municipalities): one entry per
-// classified municipality with its total, its points per criterion and the
-// sources cited for them. Every point is backed by a cited source.
+// classified municipality with its total, its points per criterion, each
+// criterion's rationale and verified quotes, and the sources cited for them.
+// Every point is backed by a cited source.
 export function appMunicipalities(records) {
   const classified = records.filter(({ status }) => status === 'classified' || status === 'no_sources')
     .sort((a, b) => a.municipalityName.localeCompare(b.municipalityName, 'sv'));
@@ -16,6 +17,13 @@ export function appMunicipalities(records) {
       totalScore,
       classifiedAt,
       points: Object.fromEntries(criteria.map(({ id }) => [id, results.find((entry) => entry.id === id)?.points ?? 0])),
+      criteria: Object.fromEntries(criteria.map(({ id }) => {
+        const result = results.find((entry) => entry.id === id);
+        return [id, {
+          rationale: result?.rationale || null,
+          quotes: (result?.evidence ?? []).map(({ sourceId, quote }) => ({ sourceId: `${municipalityCode}-${sourceId}`, quote })),
+        }];
+      })),
       sources: sources.map((source) => {
         const citing = results.filter(({ evidence }) => evidence.some(({ sourceId }) => sourceId === source.id));
         return {

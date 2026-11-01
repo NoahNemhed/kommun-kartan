@@ -1,8 +1,12 @@
 package com.example.kommunkartan.data
 
+import com.example.kommunkartan.data.remote.CriterionEvidenceDto
 import com.example.kommunkartan.data.remote.MunicipalitiesResponse
 import com.example.kommunkartan.data.remote.MunicipalityDto
+import com.example.kommunkartan.data.remote.QuoteDto
 import com.example.kommunkartan.data.remote.SourceDto
+import com.example.kommunkartan.domain.model.CriterionEvidence
+import com.example.kommunkartan.domain.model.EvidenceQuote
 import com.example.kommunkartan.domain.model.MunicipalityCode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -52,6 +56,46 @@ class MunicipalityIndexMappingTest {
         assertNull(source.type)
         assertNull(source.publicationDate)
         assertEquals("Källa utan titel", source.displayTitle)
+    }
+
+    @Test
+    fun `maps each criterion's rationale and quotes`() {
+        val withEvidence = response.copy(municipalities = listOf(response.municipalities[0].copy(criteria = mapOf(
+            "01" to CriterionEvidenceDto("Riktlinjer antagna.", listOf(QuoteDto("1280-a", "Kommunstyrelsen antog riktlinjer"), QuoteDto("1280-a", " "))),
+            "02" to CriterionEvidenceDto(" ", emptyList()),
+            "99" to CriterionEvidenceDto("Okänt kriterium.")
+        ))))
+
+        val evidence = withEvidence.toMunicipalityIndex().evidence.getValue("1280")
+
+        assertEquals(CriterionEvidence("Riktlinjer antagna.", listOf(EvidenceQuote("1280-a", "Kommunstyrelsen antog riktlinjer"))), evidence["01"])
+        assertEquals(CriterionEvidence(null, emptyList()), evidence["02"])
+        assertEquals(setOf("01", "02"), evidence.keys)
+    }
+
+    @Test
+    fun `a backend without evidence gives no evidence rather than empty evidence`() {
+        assertEquals(emptyMap<String, Any>(), response.toMunicipalityIndex().evidence)
+    }
+
+    @Test
+    fun `unknown criteria and impossible points are missing instead of failing the load`() {
+        val odd = response.copy(municipalities = listOf(response.municipalities[0].copy(points = mapOf("01" to 16, "02" to 5, "99" to 3))))
+
+        assertEquals(mapOf("02" to 5), odd.toMunicipalityIndex().assessments.getValue("1280").points)
+    }
+
+    @Test
+    fun `a municipality without a valid total has no score but the others still load`() {
+        val partly = response.copy(municipalities = response.municipalities + listOf(
+            MunicipalityDto(municipalityCode = "1282", municipalityName = "Landskrona", totalScore = null),
+            MunicipalityDto(municipalityCode = "1283", municipalityName = "Helsingborg", totalScore = 101)
+        ))
+
+        val index = partly.toMunicipalityIndex()
+
+        assertEquals(listOf("1280", "1281"), index.scores.map { it.municipalityCode.value })
+        assertNull(index.assessments["1282"])
     }
 
     @Test(expected = IllegalArgumentException::class)

@@ -2,6 +2,7 @@ package com.example.kommunkartan.ui.municipalities
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -40,13 +41,18 @@ import androidx.compose.ui.unit.dp
 import com.example.kommunkartan.domain.model.MunicipalityScore
 import com.example.kommunkartan.domain.model.rankedByIndex
 import com.example.kommunkartan.ui.map.indexColorFor
+import com.example.kommunkartan.ui.map.noScoreColor
 import com.example.kommunkartan.ui.theme.ComponentSize
 import com.example.kommunkartan.ui.theme.CornerRadius
 import com.example.kommunkartan.ui.theme.Ink
 import com.example.kommunkartan.ui.theme.PlexMono
 import com.example.kommunkartan.ui.theme.Spacing
 
-/** Every municipality ranked by AI readiness index; a row opens its details. */
+/**
+ * Every municipality ranked by AI readiness index; a row opens its details.
+ * Municipalities without a score ([unscored], code to name) follow unranked, since
+ * a missing score is never ranked as the lowest.
+ */
 @Composable
 fun MunicipalityListScreen(
     municipalities: List<MunicipalityScore>,
@@ -54,10 +60,12 @@ fun MunicipalityListScreen(
     onQueryChange: (String) -> Unit,
     onMunicipalitySelected: (String) -> Unit,
     innerPadding: PaddingValues = PaddingValues(),
-    listState: LazyListState = rememberLazyListState()
+    listState: LazyListState = rememberLazyListState(),
+    unscored: Map<String, String> = emptyMap()
 ) {
     val ranked = remember(municipalities) { municipalities.rankedByIndex() }
     val matches = ranked.withIndex().filter { it.value.municipalityName.contains(query.trim(), ignoreCase = true) }
+    val unscoredMatches = unscored.entries.sortedBy { it.value }.filter { it.value.contains(query.trim(), ignoreCase = true) }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().padding(innerPadding).testTag("municipality-list")
@@ -71,7 +79,8 @@ fun MunicipalityListScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Alla kommuner", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
                 Text(
-                    "${ranked.size} kommuner rankade efter AI-mognadsindex. Tryck på en kommun för att se detaljer.",
+                    "${ranked.size} kommuner rankade efter AI-mognadsindex. Tryck på en kommun för att se detaljer." +
+                        if (unscored.isEmpty()) "" else " ${unscored.size} saknar poäng och visas sist.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -93,14 +102,48 @@ fun MunicipalityListScreen(
                 )
             )
         }
-        if (ranked.isEmpty()) item {
+        if (ranked.isEmpty() && unscored.isEmpty()) item {
             ListMessage("Inga kommuner kunde visas. Kommunregistret saknar poster.")
-        } else if (matches.isEmpty()) item {
+        } else if (matches.isEmpty() && unscoredMatches.isEmpty()) item {
             ListMessage("Inga kommuner matchar sökningen.")
         }
         items(matches, key = { it.value.municipalityCode.value }) { (index, municipality) ->
             MunicipalityRow(index + 1, municipality, onClick = { onMunicipalitySelected(municipality.municipalityCode.value) })
         }
+        if (unscoredMatches.isNotEmpty()) item {
+            Text("SAKNAR POÄNG", Modifier.padding(top = Spacing.Medium), style = MaterialTheme.typography.labelSmall,
+                fontFamily = PlexMono, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        items(unscoredMatches, key = { "unscored-${it.key}" }) { (_, name) -> UnscoredMunicipalityRow(name) }
+    }
+}
+
+/** Not clickable: there is no analysis to open without a score. */
+@Composable
+private fun UnscoredMunicipalityRow(name: String) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = ComponentSize.TouchTarget)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(CornerRadius.Large))
+            .padding(horizontal = Spacing.Medium, vertical = Spacing.Medium),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.Medium),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("–", Modifier.widthIn(min = 32.dp), style = MaterialTheme.typography.labelMedium, fontFamily = PlexMono,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.titleMedium)
+            Text("Poäng saknas · ingen analys ännu", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(
+            "–",
+            Modifier.widthIn(min = 44.dp).background(noScoreColor(), RoundedCornerShape(CornerRadius.Small))
+                .padding(horizontal = Spacing.Small, vertical = Spacing.XSmall),
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.labelLarge,
+            fontFamily = PlexMono,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
 

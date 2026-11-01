@@ -8,8 +8,11 @@ enum class CriterionStatus(val label: String) {
     MISSING("Saknas")
 }
 
-/** One criterion's result. Null points are kept as missing and never shown as 0. */
-data class CriterionResult(val criterion: AiCriterion, val points: Int?) {
+/**
+ * One criterion's result. Null points are kept as missing and never shown as 0.
+ * Null [evidence] means none was served, not that the criterion has none.
+ */
+data class CriterionResult(val criterion: AiCriterion, val points: Int?, val evidence: CriterionEvidence? = null) {
     val ratio: Float? get() = points?.let { it.toFloat() / criterion.maximumPoints }
 
     // Same thresholds as the map's municipality analysis.
@@ -37,10 +40,11 @@ data class MunicipalityProfile(
     val municipalityCount: Int,
     val assessment: CriterionAssessment?,
     val sourceCount: Int?,
-    val criteriaLoaded: Boolean = true
+    val criteriaLoaded: Boolean = true,
+    val evidence: Map<String, CriterionEvidence>? = null
 ) {
     val criteria: List<CriterionResult> =
-        aiCriteria.map { CriterionResult(it, assessment?.points?.get(it.number)) }
+        aiCriteria.map { CriterionResult(it, assessment?.points?.get(it.number), evidence?.get(it.number)) }
 
     val assessedCriteriaCount: Int = criteria.count { it.points != null }
 
@@ -58,7 +62,8 @@ data class MunicipalityProfile(
             municipality: MunicipalityScore,
             municipalities: List<MunicipalityScore>,
             assessments: Map<String, CriterionAssessment>?,
-            sourceCount: Int?
+            sourceCount: Int?,
+            evidence: Map<String, Map<String, CriterionEvidence>> = emptyMap()
         ): MunicipalityProfile {
             val ranked = municipalities.rankedByIndex()
             return MunicipalityProfile(
@@ -67,7 +72,8 @@ data class MunicipalityProfile(
                 municipalityCount = ranked.size,
                 assessment = assessments?.get(municipality.municipalityCode.value),
                 sourceCount = sourceCount,
-                criteriaLoaded = assessments != null
+                criteriaLoaded = assessments != null,
+                evidence = evidence[municipality.municipalityCode.value]
             )
         }
     }

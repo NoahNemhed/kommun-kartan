@@ -82,6 +82,13 @@ import kotlin.math.cos
 @Composable
 fun MapScreen(viewModel: MapViewModel = viewModel(), onMunicipalityDetails: (String) -> Unit = {}) {
     val uiState = viewModel.uiState
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val polygons = remember(context) { loadSkanePolygons(context) }
+    // Municipalities on the map without a score, code to name. They are shown as
+    // missing, never as 0 points, and are left out of averages and rankings.
+    val unscored = remember(polygons, uiState.municipalityScores) {
+        polygons.filter { uiState.scoreFor(it.code) == null }.associate { it.code to it.name }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -105,11 +112,15 @@ fun MapScreen(viewModel: MapViewModel = viewModel(), onMunicipalityDetails: (Str
                 municipalities = uiState.municipalityScores,
                 innerPadding = innerPadding,
                 assessments = uiState.assessments,
-                sourceRepository = uiState.sourceRepository
+                sourceRepository = uiState.sourceRepository,
+                evidence = uiState.evidence,
+                unscored = unscored
             )
             else -> MapContent(
                 innerPadding = innerPadding,
                 uiState = uiState,
+                polygons = polygons,
+                unscored = unscored,
                 onQueryChanged = viewModel::updateSearchQuery,
                 onMunicipalitySelected = viewModel::selectMunicipality,
                 onMunicipalityDetails = onMunicipalityDetails
@@ -150,6 +161,8 @@ private fun MunicipalityDataStatus(
 private fun MapContent(
     innerPadding: androidx.compose.foundation.layout.PaddingValues,
     uiState: MapUiState,
+    polygons: List<MunicipalityPolygon>,
+    unscored: Map<String, String>,
     onQueryChanged: (String) -> Unit,
     onMunicipalitySelected: (String) -> Unit,
     onMunicipalityDetails: (String) -> Unit
@@ -173,12 +186,19 @@ private fun MapContent(
                 val matches = uiState.municipalityScores.filter {
                     it.municipalityName.contains(uiState.searchQuery.trim(), ignoreCase = true)
                 }
-                if (matches.isEmpty()) item { Text("Inga kommuner matchar sökningen.") }
+                val unscoredMatches = unscored.filterValues { it.contains(uiState.searchQuery.trim(), ignoreCase = true) }.toList()
+                if (matches.isEmpty() && unscoredMatches.isEmpty()) item { Text("Inga kommuner matchar sökningen.") }
                 items(matches, key = { "search-${it.municipalityCode.value}" }) { municipality ->
                     TextButton(onClick = {
                         onMunicipalitySelected(municipality.municipalityCode.value)
                         onMunicipalityDetails(municipality.municipalityCode.value)
                     }, modifier = Modifier.fillMaxWidth()) { Text(municipality.municipalityName) }
+                }
+                // Without a score there is no analysis to open; select it on the map instead.
+                items(unscoredMatches, key = { "search-${it.first}" }) { (code, name) ->
+                    TextButton(onClick = { onMunicipalitySelected(code) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("$name · poäng saknas")
+                    }
                 }
             }
             item {
@@ -188,13 +208,17 @@ private fun MapContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            item { Statistics(uiState) }
+            item { Statistics(uiState, unscored.size) }
             item {
                 MapCard(
                     uiState = uiState,
+                    polygons = polygons,
+                    showNoScore = unscored.isNotEmpty(),
                     onMunicipalitySelected = onMunicipalitySelected
                 )
             }
+            val selectedCode = uiState.selectedMunicipalityCode
+            val selectedWithoutScore = selectedCode?.let { unscored[it] }
             uiState.selectedMunicipality?.let { municipality ->
                 item {
                     SelectedMunicipalityPanel(
@@ -204,6 +228,9 @@ private fun MapContent(
                         onOpenAnalysis = { onMunicipalityDetails(municipality.municipalityCode.value) }
                     )
                 }
+            }
+            if (selectedCode != null && selectedWithoutScore != null) {
+                item { NoScorePanel(selectedWithoutScore, selectedCode) }
             }
             item { Spacer(Modifier.height(Spacing.XLarge)) }
         }
@@ -284,8 +311,9 @@ private fun SearchIcon() {
     }
 }
 
+/** Snitt, Högst and Lägst cover scored municipalities only; [unscoredCount] is shown beside the count. */
 @Composable
-private fun Statistics(uiState: MapUiState) {
+private fun Statistics(uiState: MapUiState, unscoredCount: Int) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.Small)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Small)) {
             StatCard("Snitt", uiState.averageScore.toString(), "/100", Modifier.weight(1f))
@@ -305,7 +333,12 @@ private fun Statistics(uiState: MapUiState) {
                 Modifier.weight(1f),
                 Bad
             )
-            StatCard("Kommuner", uiState.municipalityScores.size.toString(), "", Modifier.weight(1f))
+            StatCard(
+                "Kommuner",
+                uiState.municipalityScores.size.toString(),
+                if (unscoredCount == 0) "" else "av ${uiState.municipalityScores.size + unscoredCount}",
+                Modifier.weight(1f)
+            )
         }
     }
 }
@@ -357,6 +390,8 @@ private fun StatCard(
 @Composable
 private fun MapCard(
     uiState: MapUiState,
+    polygons: List<MunicipalityPolygon>,
+    showNoScore: Boolean,
     onMunicipalitySelected: (String) -> Unit
 ) {
     Card(
@@ -392,14 +427,13 @@ private fun MapCard(
                 contentAlignment = Alignment.Center
             ) {
                 SkaneRegion(
+                    polygons = polygons,
                     selectedMunicipalityCode = uiState.selectedMunicipalityCode,
-                    scoreForMunicipalityCode = { code ->
-                        uiState.scoreFor(code)?.readinessIndex?.totalScore ?: 0
-                    },
+                    scoreForMunicipalityCode = { code -> uiState.scoreFor(code)?.readinessIndex?.totalScore },
                     onMunicipalitySelected = onMunicipalitySelected
                 )
             }
-            MapLegend()
+            MapLegend(showNoScore)
         }
     }
 }
@@ -481,6 +515,55 @@ private fun SelectedMunicipalityPanel(
     }
 }
 
+/** A tapped municipality without a score: shown as missing, never as 0 or the lowest level. */
+@Composable
+private fun NoScorePanel(name: String, code: String) {
+    Card(
+        modifier = Modifier.testTag("selected-municipality-panel"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(CornerRadius.Card)
+    ) {
+        Column(
+            modifier = Modifier.padding(Spacing.Large),
+            verticalArrangement = Arrangement.spacedBy(Spacing.Medium)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.XSmall)) {
+                    Text(name, style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        text = "Poäng saknas",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .border(1.dp, MaterialTheme.colorScheme.outline, androidx.compose.foundation.shape.RoundedCornerShape(CornerRadius.Small))
+                            .padding(horizontal = Spacing.Small, vertical = Spacing.XSmall)
+                    )
+                    Text(
+                        text = "Ingen rang · kod $code",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(Spacing.Medium))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("–", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("av 100", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(
+                text = "$name har ännu ingen poäng i AI-mognadsindexet. Kommunen visas i grått på kartan och räknas inte med i snitt, högst, lägst eller rangordning.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 @Composable
 private fun CriterionScoreRow(title: String, points: Int?, maximum: Int, color: Color) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.XSmall)) {
@@ -512,15 +595,18 @@ private fun CriterionScoreRow(title: String, points: Int?, maximum: Int, color: 
     }
 }
 
-/** AP-15: renders Skåne and reports which municipality the user taps. */
+/**
+ * AP-15: renders Skåne and reports which municipality the user taps.
+ * A municipality without a score is drawn grey, outside the index scale.
+ */
 @Composable
 private fun SkaneRegion(
+    polygons: List<MunicipalityPolygon>,
     selectedMunicipalityCode: String?,
-    scoreForMunicipalityCode: (String) -> Int,
+    scoreForMunicipalityCode: (String) -> Int?,
     onMunicipalitySelected: (String) -> Unit
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val polygons = remember(context) { loadSkanePolygons(context) }
+    val noScoreFill = noScoreColor()
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val colors = MaterialTheme.colorScheme
     val isDarkTheme = colors.background.luminance() < 0.5f
@@ -567,7 +653,7 @@ private fun SkaneRegion(
                 }
                 close()
             }
-            val fillColor = indexColorFor(scoreForMunicipalityCode(municipality.code))
+            val fillColor = scoreForMunicipalityCode(municipality.code)?.let { indexColorFor(it) } ?: noScoreFill
             drawPath(
                 path = path,
                 color = fillColor.copy(alpha = 0.92f)
@@ -719,7 +805,7 @@ private fun containsPoint(
 }
 
 @Composable
-private fun MapLegend() {
+private fun MapLegend(showNoScore: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.Small)) {
         Box(
             modifier = Modifier
@@ -742,6 +828,22 @@ private fun MapLegend() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+        }
+        if (showNoScore) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(CornerRadius.Small))
+                        .background(noScoreColor())
+                )
+                Spacer(Modifier.width(Spacing.Small))
+                Text(
+                    text = "Grått: poäng saknas",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

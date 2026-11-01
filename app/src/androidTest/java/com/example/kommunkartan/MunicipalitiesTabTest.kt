@@ -30,7 +30,8 @@ class MunicipalitiesTabTest {
     }
 
     @Test fun kommunerTabListsMunicipalitiesAndOpensDetailsSourcesAndBack() {
-        compose.setContent { KommunkartanTheme(darkTheme = false) { KommunkartanApp(map = TestData.viewModel(sources = sources)) } }
+        val map = TestData.viewModel(sources = sources)
+        compose.setContent { KommunkartanTheme(darkTheme = false) { KommunkartanApp(map = map) } }
         compose.onNode(hasText("Kommuner") and hasClickAction()).performClick()
         compose.onNodeWithText("Alla kommuner").assertExists()
         compose.onNodeWithText("33 kommuner", substring = true).assertExists()

@@ -5,6 +5,7 @@ import com.example.kommunkartan.data.MunicipalityIndex
 import com.example.kommunkartan.data.MunicipalityIndexRepository
 import com.example.kommunkartan.domain.model.AiReadinessIndex
 import com.example.kommunkartan.domain.model.CriterionAssessment
+import com.example.kommunkartan.domain.model.CriterionEvidence
 import com.example.kommunkartan.domain.model.MunicipalityCode
 import com.example.kommunkartan.domain.model.MunicipalityScore
 import com.example.kommunkartan.ui.map.MapViewModel
@@ -47,10 +48,16 @@ object TestData {
         Triple("1256", "Östra Göinge", 19)
     ).map { (code, name, score) -> MunicipalityScore(MunicipalityCode(code), name, AiReadinessIndex(score)) }
 
+    /**
+     * Create this outside setContent: the ViewModel writes its state when created, so
+     * building it during composition makes every recomposition create a new one.
+     */
     fun viewModel(
         assessments: Map<String, CriterionAssessment> = emptyMap(),
-        sources: MunicipalSourceRepository = MunicipalSourceRepository(emptyList())
-    ) = MapViewModel(FakeMunicipalityIndexRepository(MunicipalityIndex(municipalities, assessments, sources)))
+        sources: MunicipalSourceRepository = MunicipalSourceRepository(emptyList()),
+        scores: List<MunicipalityScore> = municipalities,
+        evidence: Map<String, Map<String, CriterionEvidence>> = emptyMap()
+    ) = MapViewModel(FakeMunicipalityIndexRepository(MunicipalityIndex(scores, assessments, sources, evidence)))
 }
 
 class FakeMunicipalityIndexRepository(private val index: MunicipalityIndex) : MunicipalityIndexRepository {

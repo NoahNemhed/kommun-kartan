@@ -20,6 +20,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import com.example.kommunkartan.ui.theme.PlexMono
+import com.example.kommunkartan.domain.model.CriterionEvidence
+import com.example.kommunkartan.domain.model.MunicipalSource
 import com.example.kommunkartan.domain.model.MunicipalityAnalysis
 import com.example.kommunkartan.domain.model.MunicipalityScore
 import com.example.kommunkartan.ui.theme.Spacing
@@ -33,7 +35,10 @@ fun MunicipalityDetailScreen(
     onBack: () -> Unit,
     innerPadding: PaddingValues = PaddingValues(),
     analysis: MunicipalityAnalysis = MunicipalityAnalysis(municipality, listOf(municipality)),
-    onMunicipalityChange: (String) -> Unit = {}
+    onMunicipalityChange: (String) -> Unit = {},
+    evidence: Map<String, CriterionEvidence>? = null,
+    findSource: (String) -> MunicipalSource? = { null },
+    onOpenSource: (String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val listState = rememberLazyListState()
@@ -76,7 +81,7 @@ fun MunicipalityDetailScreen(
         item { AnalysisHeader(analysis) }
         item { AnalysisStatistics(analysis) }
         item { AnalysisSummary(analysis) }
-        item { AnalysisCriteria(analysis) }
+        item { AnalysisCriteria(analysis, evidence, findSource, onOpenSource) }
         item { AnalysisNeighbors(analysis, onMunicipalityChange) }
         item { AnalysisSources(municipality, sourceCount, onShowSources) }
         item { AnalysisPager(analysis, onMunicipalityChange) }
