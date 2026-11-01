@@ -71,7 +71,10 @@ fun KommunkartanApp(
                 onMunicipalityChange = { code ->
                     map.selectMunicipality(code)
                     detailCode = code
-                }
+                },
+                evidence = map.uiState.evidence[detailMunicipality.municipalityCode.value],
+                findSource = { id -> repository?.find(detailMunicipality.municipalityCode, id) },
+                onOpenSource = { id -> routeUri = SourceRoute(detailMunicipality.municipalityCode, id).toUri() }
             )
         }
     } else {

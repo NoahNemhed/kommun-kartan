@@ -1,6 +1,12 @@
 package com.example.kommunkartan.ui.map
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+
+/** A municipality without a score: neutral grey, deliberately outside the index scale. */
+@Composable
+fun noScoreColor(): Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
 
 /** Visual representation of AP-24's 0–100 index. */
 fun indexColorFor(score: Int): Color = indexColorFor(score.toFloat())

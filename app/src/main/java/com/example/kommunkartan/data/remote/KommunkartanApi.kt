@@ -34,10 +34,25 @@ data class MunicipalitiesResponse(
 data class MunicipalityDto(
     val municipalityCode: String,
     val municipalityName: String,
-    val totalScore: Int,
+    // Null when the municipality has no score; it is then shown as missing.
+    val totalScore: Int? = null,
     val classifiedAt: String? = null,
     val points: Map<String, Int> = emptyMap(),
+    // Absent from older backends; the app then shows no evidence section.
+    val criteria: Map<String, CriterionEvidenceDto> = emptyMap(),
     val sources: List<SourceDto> = emptyList()
+)
+
+@Serializable
+data class CriterionEvidenceDto(
+    val rationale: String? = null,
+    val quotes: List<QuoteDto> = emptyList()
+)
+
+@Serializable
+data class QuoteDto(
+    val sourceId: String? = null,
+    val quote: String? = null
 )
 
 @Serializable

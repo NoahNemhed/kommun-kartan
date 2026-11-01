@@ -290,9 +290,10 @@ npm run classify -- --missing                     # only municipalities not yet 
 The Android app reads the results from `GET /api/app/municipalities` (the only
 endpoint besides the health check), which
 reformats the stored classifications into the app's format: one entry per
-municipality with its total, points per criterion (`"01"`–`"05"`) and the
-cited sources (title, type, date, URL, the criteria they support, the
-rationale and a quote).
+municipality with its total, points per criterion (`"01"`–`"05"`), each
+criterion's rationale and verified quotes (`criteria`, every quote with the app
+ID of its source) and the cited sources (title, type, date, URL, the criteria
+they support, the rationale and a quote).
 
 Set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`, default
 `gemini-3.8-flash`) in `backend/.env` or on Render.

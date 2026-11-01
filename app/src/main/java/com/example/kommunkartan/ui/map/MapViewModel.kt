@@ -10,6 +10,7 @@ import com.example.kommunkartan.data.MunicipalSourceRepository
 import com.example.kommunkartan.data.MunicipalityIndexRepository
 import com.example.kommunkartan.data.RemoteMunicipalityIndexRepository
 import com.example.kommunkartan.domain.model.CriterionAssessment
+import com.example.kommunkartan.domain.model.CriterionEvidence
 import com.example.kommunkartan.domain.model.MunicipalityScore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -22,6 +23,8 @@ data class MapUiState(
     val selectedMunicipalityCode: String? = null,
     val municipalityScores: List<MunicipalityScore> = emptyList(),
     val assessments: Map<String, CriterionAssessment>? = null,
+    /** Per municipality code, then criterion ID; empty when the backend sends none. */
+    val evidence: Map<String, Map<String, CriterionEvidence>> = emptyMap(),
     val sourceRepository: MunicipalSourceRepository? = null,
     val isLoading: Boolean = false,
     val loadError: String? = null
@@ -66,6 +69,7 @@ class MapViewModel(
                 uiState.copy(
                     municipalityScores = index.scores,
                     assessments = index.assessments,
+                    evidence = index.evidence,
                     sourceRepository = index.sources,
                     isLoading = false
                 )

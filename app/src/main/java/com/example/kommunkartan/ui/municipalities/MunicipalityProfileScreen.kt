@@ -46,8 +46,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.kommunkartan.domain.model.CriterionResult
 import com.example.kommunkartan.domain.model.CriterionStatus
+import com.example.kommunkartan.domain.model.MunicipalSource
 import com.example.kommunkartan.domain.model.MunicipalityProfile
 import com.example.kommunkartan.ui.map.indexColorFor
+import com.example.kommunkartan.ui.sources.CriterionEvidenceSection
 import com.example.kommunkartan.ui.theme.Bad
 import com.example.kommunkartan.ui.theme.BadContainer
 import com.example.kommunkartan.ui.theme.CornerRadius
@@ -65,7 +67,9 @@ fun MunicipalityProfileScreen(
     onShowSources: () -> Unit,
     onBack: () -> Unit,
     innerPadding: PaddingValues = PaddingValues(),
-    listState: LazyListState = rememberLazyListState()
+    listState: LazyListState = rememberLazyListState(),
+    findSource: (String) -> MunicipalSource? = { null },
+    onOpenSource: (String) -> Unit = {}
 ) {
     val name = profile.municipality.municipalityName
     BackHandler(onBack = onBack)
@@ -91,7 +95,7 @@ fun MunicipalityProfileScreen(
         item { NameHeader(profile) }
         item { IndexCard(profile) }
         if (profile.hasMissingInformation) item { MissingInformationCard(profile) }
-        item { CriteriaCard(profile) }
+        item { CriteriaCard(profile, findSource, onOpenSource) }
         item { SourcesCard(profile, onShowSources) }
     }
 }
@@ -154,7 +158,7 @@ private fun MissingInformationCard(profile: MunicipalityProfile) {
 }
 
 @Composable
-private fun CriteriaCard(profile: MunicipalityProfile) {
+private fun CriteriaCard(profile: MunicipalityProfile, findSource: (String) -> MunicipalSource?, onOpenSource: (String) -> Unit) {
     ProfileCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Kriterieresultat", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
@@ -166,6 +170,7 @@ private fun CriteriaCard(profile: MunicipalityProfile) {
         profile.criteria.forEachIndexed { index, result ->
             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             CriterionRow(result)
+            result.evidence?.let { CriterionEvidenceSection(result.criterion, it, findSource, onOpenSource) }
         }
         if (profile.assessment?.isDemo == true) {
             Text("Exempeldata: kriteriepoängen är fiktiva och visar appens funktion, inte en verifierad bedömning av kommunen.",
