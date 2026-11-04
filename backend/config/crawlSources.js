@@ -1,11 +1,7 @@
-export const externalSources = [{
-  id: 'dataportal',
-  type: 'external',
-  name: 'Sveriges dataportal',
-  websiteUrl: 'https://www.dataportal.se/',
-  allowedHosts: ['dataportal.se', 'www.dataportal.se'],
-  startUrls: ['https://www.dataportal.se/'],
-}];
+// Non-municipal sources crawled alongside the municipalities. None are crawled
+// at the moment (Sveriges dataportal was removed); support stays so records
+// from earlier crawls remain readable.
+export const externalSources = [];
 
 export function sourceMetadata(source) {
   return source.type === 'external' ? {
