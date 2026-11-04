@@ -40,6 +40,12 @@ restart, so store crawl data in Firestore (see [Firestore storage](#firestore-st
   there, crawls continue and affected pages are listed as `render_failed` with
   the launch error. Start with `render: false` to skip rendering entirely.
 
+`/api` routes are rate limited per client IP: 60 requests per minute by
+default (`RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS`). Over the limit the API
+answers `429` with `Retry-After`. `/` and `/health` are not limited. The client
+IP is read from `X-Forwarded-For` behind one proxy hop when
+`NODE_ENV=production`; set `TRUST_PROXY` to change that.
+
 The API listens on `PORT` (default `3000`). Use `npm run dev` for automatic
 restarts. The backend stores JSON and archived originals locally, or in
 Firestore with `CRAWL_STORAGE=firestore`. AI-model integrations are separate
