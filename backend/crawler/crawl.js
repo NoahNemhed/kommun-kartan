@@ -7,7 +7,6 @@ import { failureDetails, isChallengePage } from './failures.js';
 import { aiLinkScore, decoded, discoverSitemap, isBeforeSince, pdfIdentity, siteKey } from './discovery.js';
 import { createPdfProcessor, summarizePdf } from './pdf.js';
 import { skipUrlPatterns } from '../config/crawler.js';
-import { prepareEmbeddedPage } from './embedded-content.js';
 import { createRenderPolicy, isClientRenderedShell, readableText, renderLaunchContext, waitForContent, withBrowserSlot } from './rendering.js';
 
 export async function crawlMunicipality({ municipality, options, onPage, onDocument = async () => {},
@@ -25,7 +24,6 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
   const maxDocuments = options.maxDocumentsPerMunicipality ?? 1000;
   const maxPdfsOnAiPage = options.maxPdfsPerAiPage ?? 5;
   const renderEnabled = options.render !== false;
-  const isDataportal = municipality.id === 'dataportal' && municipality.type === 'external';
   let renderFailure = null;
   // Sitemap URLs unchanged since a site's last complete crawl are skipped,
   // except AI-looking URLs and pages that matched before. Every earlier match
@@ -337,8 +335,7 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
           const identity = pageKey(url);
           if (visitedPages.has(identity)) return;
           visitedPages.add(identity);
-          const embedded = prepareEmbeddedPage($, municipality);
-          if (!embedded && isClientRenderedShell($)) {
+          if (isClientRenderedShell($)) {
             if (renderEnabled && !renderFailure) {
               // Render client-side apps in a browser; the HTML attempt is already counted.
               await site.renderQueue.addRequest({ url, uniqueKey: `render:${identity}`,
@@ -347,11 +344,8 @@ export async function crawlMunicipality({ municipality, options, onPage, onDocum
             }
             await onError(renderFailure ? { url, code: 'render_failed', message: renderFailure }
               : { url, code: 'client_rendered_page', message: 'Page content requires JavaScript and rendering is disabled.' });
-          } else if (isDataportal && !readableText($)) {
-            await onError({ url, code: 'empty_source_content', message: 'Dataportal returned no readable HTML or embedded page content.' });
           }
-          await processPage(site, { $, request, url, body, contentType: contentType.type, statusCode: response.statusCode,
-            extraction: embedded ? { extractionMethod: 'embedded_json' } : {} });
+          await processPage(site, { $, request, url, body, contentType: contentType.type, statusCode: response.statusCode, extraction: {} });
         },
         failedRequestHandler: async ({ request }, error) => reportFailure(request, error),
       }, config);

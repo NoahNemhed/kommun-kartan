@@ -84,13 +84,13 @@ a batch job.
 
 ## Run a crawl
 
-Every crawl uses all **33 Skåne municipalities plus Dataportal**. These 34 sources
-are required for both the HTTP API and CLI; source selection cannot reduce the
-set. The configured municipality seeds use the supplied official URLs, including
-the specified bare or `www.` hostname. Dataportal starts at
-<https://www.dataportal.se/> once per job as a separate external source.
+Every crawl uses all **33 Skåne municipalities**. These sources are required for
+both the HTTP API and CLI; source selection cannot reduce the set. The configured
+municipality seeds use the supplied official URLs, including the specified bare
+or `www.` hostname. No external (non-municipal) source is crawled; Sveriges
+dataportal was removed. Earlier crawls' Dataportal records remain readable.
 
-Start with a bounded run across all 34 sources:
+Start with a bounded run across all 33 municipalities:
 
 ```sh
 npm run crawl -- --since=2025 --limit=200 --concurrency=4
@@ -108,7 +108,7 @@ Sources run sequentially; each source's discovered sites run in parallel.
 `www.` and the bare host count as one site. Run one backend/CLI process against
 the same data directory. The CLI prints the current source, active sites,
 page/PDF counts and blocked PDF counts. `--limit` applies independently to each
-municipality and to Dataportal, so `--limit=200` allows up to 6,800 HTML attempts
+municipality, so `--limit=200` allows up to 6,600 HTML attempts
 across a job, in addition to robots, sitemap and selected document requests.
 
 Other CLI options:
@@ -124,18 +124,9 @@ Other CLI options:
 ## How collection works
 
 Each required source uses the same keyword, PDF-selection, robots and rate-limit
-workflow. Dataportal is crawled independently; its domain is not added to each
-municipality's scope. Registering the source does not guarantee that it exposes
-accessible matching pages or datasets: collection still depends on its robots
-rules, static HTML, links and sitemaps.
-
-When Dataportal returns an empty HTML shell, its CMS text and links are read from
-the page's embedded Next.js JSON without executing scripts. These records have
-`extractionMethod: "embedded_json"`; the archived original remains the fetched
-HTML. Translation dictionaries and navigation data are excluded. Pages without
-readable HTML or supported embedded content are reported as
-`empty_source_content`, rather than treated as evidence of no AI material.
-This does not fetch underlying datasets or run Dataportal's catalog APIs.
+workflow. Registering a source does not guarantee that it exposes accessible
+matching pages: collection still depends on its robots rules, static HTML, links
+and sitemaps.
 
 1. Fetch each site's robots.txt. Read its advertised sitemap(s), or try
    `/sitemap.xml` if none are advertised. Sitemap indexes and gzip files are
@@ -329,7 +320,7 @@ URL is rendered once in headless Chromium with Crawlee's `PlaywrightCrawler`.
 Text and links are then read from the rendered DOM, and the record gets
 `extractionMethod: "browser_rendered"`. Links found there are crawled normally.
 Server-rendered pages, including server-rendered React/Next.js, never start a
-browser. Dataportal's embedded Next.js JSON is still read first.
+browser.
 
 Every browser request goes through the same policy as other requests: municipal
 scope and robots rules. Like an ordinary browser, only the page itself waits for
@@ -416,15 +407,13 @@ Custom keywords replace the defaults. If both global limit aliases are supplied,
 their values must agree. Failed HTML attempts and retries share the same page
 reservation; sitemap/robots requests and PDFs are excluded from the HTML budget.
 The legacy `maxPagesPerMunicipality` and `maxDocumentsPerMunicipality` option
-names also control the separate Dataportal run. Dataportal is always scheduled;
-it cannot be disabled through options.
+names are still accepted.
 
-The crawl config (`crawlService.getConfig()`) lists Dataportal in `externalSources` and
+The crawl config (`crawlService.getConfig()`) has an empty `externalSources` list and
 `sourcePolicy.requireAllMunicipalities: true`. Job summaries include
-`externalSources` progress with status and counts. `currentSource` identifies the
-active municipality or Dataportal; `currentMunicipality` is null during the
-Dataportal run. Municipal coverage has an expected count of **33**. Dataportal
-has no municipality code and its pages and AI matches do not count as municipal
+`externalSources` progress (empty for new crawls). `currentSource` identifies the
+active municipality. Municipal coverage has an expected count of **33**. External
+sources from older crawls have no municipality code and do not count as municipal
 coverage or evidence for a particular municipality.
 
 
@@ -443,25 +432,22 @@ data/crawls/
     <job-id>/
       crawl.json                # Lund records only
       documents/
-  dataportal/
-    <job-id>/
-      crawl.json                # Dataportal records only
-      documents/                # Dataportal originals
+  dataportal/                   # Only in older crawls (external source, since removed)
 ```
 
 Each municipality's `crawl.json` includes its `results`, `documents`, `pdfs`,
 `blockedPdfs`, `duplicatePdfs`, `sites`, successful page observations and errors.
 Separate run directories preserve earlier crawls. The root manifest holds batch
 metadata and any legacy records without a municipality; extracted municipal
-content is stored in the municipality folders. Dataportal's records and originals
-are kept in its own `dataportal` folder. The API combines records across all
-required sources, and download URLs remain the same.
+content is stored in the municipality folders. Older crawls also have a
+`dataportal` folder for that former external source. The API combines records
+across all sources, and download URLs remain the same.
 
 Startup and migration create folders for all **33 Skåne municipalities**, using
 the configured registry IDs (for example `bjuv`, `bromolla`, `malmo` and
 `ostra-goinge`). A folder stays empty until that municipality has a crawl run;
 creating folders does not count as collected data. Omit `--municipality` to crawl
-all 33 plus Dataportal. API requests should omit `municipalityIds` to use this
+all 33. API requests should omit `municipalityIds` to use this
 same required set.
 
 To reorganize files collected with the old layout, wait for crawls to finish and
@@ -514,11 +500,11 @@ synthetic text/scanned PDFs, renders PNGs under `data/verification/`, and runs t
 real OCR engine; first use needs access to language-data downloads. Development
 dependencies are required for this diagnostic command.
 
-`audit:collection` is a small LIVE run across all 33 municipalities and Dataportal,
+`audit:collection` is a small LIVE run across all 33 municipalities,
 with three HTML attempts and two selected document downloads per source. It writes
 `reports/latest-coverage.json`, including separate external-source progress.
 The coverage checker exits `1` if any municipality has no recorded successful
-HTML page; Dataportal does not change the 33-municipality denominator. Coverage
+HTML page. Coverage
 is independent of AI matches: zero matches do not establish that a municipality
 has no AI projects.
 
@@ -526,7 +512,7 @@ The required municipality URLs are configured in `crawler/municipalities.js`
 from the supplied list and checked against the app's 33 municipality codes.
 The [official municipality directory](https://skaneskommuner.se/skanes-kommuner/vara-medlemmar/)
 is retained as registry provenance. `crawlService.getConfig()` returns the current
-URLs for all required municipal and external sources.
+URLs for all required municipal sources.
 
 The crawler executes page JavaScript only for detected client-rendered shells,
 and blocks their requests to other domains. It does not enter login areas, discover

@@ -10,7 +10,10 @@ import { createCrawlModel } from '../models/crawlModel.js';
 import { createCrawlService } from '../services/crawlService.js';
 
 const testMunicipalities = municipalities.filter(({ id }) => ['malmo', 'lund'].includes(id));
-const dataportal = externalSources.find(({ id }) => id === 'dataportal');
+// No external source is configured any more; this fixture keeps the generic
+// external-source support covered.
+const dataportal = { id: 'dataportal', type: 'external', name: 'Sveriges dataportal', websiteUrl: 'https://www.dataportal.se/',
+  allowedHosts: ['dataportal.se', 'www.dataportal.se'], startUrls: ['https://www.dataportal.se/'] };
 const collections = ['results', 'documents', 'pages', 'pdfs', 'blockedPdfs', 'duplicatePdfs', 'sites', 'errors'];
 
 async function temporaryDirectory(t) {
@@ -37,7 +40,7 @@ function assertExternalProvenance(record) {
   }
 }
 
-test('production policy always schedules all 33 municipalities plus Dataportal and keeps municipal coverage at 33', async (t) => {
+test('production policy schedules exactly the 33 municipalities and no external sources', async (t) => {
   const dataDirectory = await temporaryDirectory(t);
   const visited = [];
   const service = await createCrawlService({ dataDirectory,
@@ -46,28 +49,25 @@ test('production policy always schedules all 33 municipalities plus Dataportal a
       const active = await service.get(started.id);
       // Sources run two at a time; both are listed while running.
       assert.ok(active.currentSource.split(', ').includes(municipality.id));
-      assert.equal(active.currentMunicipality?.split(', ').includes(municipality.id) ?? false, municipality.type !== 'external');
+      assert.ok(active.currentMunicipality.split(', ').includes(municipality.id));
       await onPage(null, null, { url: municipality.startUrls[0], crawledAt: new Date().toISOString() });
     },
   });
   const config = service.getConfig();
   assert.equal(config.sourcePolicy.requireAllMunicipalities, true);
   assert.equal(config.municipalities.length, 33);
-  assert.deepEqual(config.externalSources.map(({ id }) => id), ['dataportal']);
-  assert.equal(dataportal.websiteUrl, 'https://www.dataportal.se/');
-  assert.ok(dataportal.startUrls.includes('https://www.dataportal.se/'));
+  assert.deepEqual(externalSources, []);
+  assert.deepEqual(config.externalSources, []);
   await assert.rejects(service.start({ municipalityIds: ['malmo'] }), { status: 400 });
   assert.deepEqual(visited, []);
 
   const started = await service.start({});
   const completed = await waitForJob(service, started.id);
   assert.equal(completed.status, 'completed');
-  assert.deepEqual(visited.sort(), [...municipalities.map(({ id }) => id), 'dataportal'].sort());
-  assert.equal(new Set(visited).size, 34);
+  assert.deepEqual(visited.sort(), municipalities.map(({ id }) => id).sort());
+  assert.equal(new Set(visited).size, 33);
   assert.equal(completed.municipalities.length, 33);
-  assert.equal(completed.externalSources.length, 1);
-  assert.equal(completed.externalSources[0].id, 'dataportal');
-  assert.equal(completed.externalSources[0].status, 'completed');
+  assert.deepEqual(completed.externalSources, []);
   assert.equal(completed.currentMunicipality, null);
   assert.equal(completed.currentSource, null);
   const coverage = await service.coverage(started.id);
@@ -75,7 +75,6 @@ test('production policy always schedules all 33 municipalities plus Dataportal a
   assert.equal(coverage.requestedCount, 33);
   assert.equal(coverage.collectedCount, 33);
   assert.equal(coverage.allMunicipalitiesCollected, true);
-  assert.equal(coverage.municipalities.some(({ id }) => id === 'dataportal'), false);
 });
 
 test('external records and originals keep their own provenance, folders, stable IDs and download route after restart', async (t) => {

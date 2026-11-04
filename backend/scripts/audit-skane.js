@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createCrawlService } from '../services/crawlService.js';
 import { registrySource } from '../crawler/municipalities.js';
 
-// Small real-site audit of all 33 municipalities plus Dataportal, separate from offline tests.
+// Small real-site audit of all 33 municipalities, separate from offline tests.
 const service = await createCrawlService();
 const job = await service.start({ maxPagesPerMunicipality: 3, maxDepth: 1, maxDocumentsPerMunicipality: 2 });
 console.log(`Audit crawl: ${job.id}`);

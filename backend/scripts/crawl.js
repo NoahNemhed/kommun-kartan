@@ -18,7 +18,7 @@ const { values } = parseArgs({ options: {
 } });
 try {
   if (values.municipality !== undefined) {
-    throw new Error('Municipality selection is no longer supported. Use all required sources: all 33 Skåne municipalities and Dataportal. Omit --municipality.');
+    throw new Error('Municipality selection is no longer supported. Use all required sources: all 33 Skåne municipalities. Omit --municipality.');
   }
   const service = await createCrawlService();
   const input = {};
